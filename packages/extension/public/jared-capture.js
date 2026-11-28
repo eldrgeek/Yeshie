@@ -51,10 +51,19 @@
       if (t === 'IMG' || t === 'CANVAS' || t === 'VIDEO') return 'image';
       if (t === 'svg' || t === 'SVG') return 'icon';
       // A custom control: something that shows a hand and has no clickable parent copied already.
-      if (el.onclick || (getComputedStyle(el).cursor === 'pointer' && !(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer') && el.getBoundingClientRect().width < 600)) return 'button';
+      // A wrapper that holds other controls is not one: React sets a no-op onclick on its root (#root), so
+      // without this test a whole React app was copied as one button (playmaker-mw.netlify.app/house, 2026-11-28).
+      if ((el.onclick || getComputedStyle(el).cursor === 'pointer') && !holdsParts(el)) {
+        if (el.onclick || (!(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer') && el.getBoundingClientRect().width < 600)) return 'button';
+      }
       return null;
     }
 
+    const PARTS = 'button,a[href],input,select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]';
+    function holdsParts(el) {
+      const r = el.getBoundingClientRect();
+      return !!el.querySelector(PARTS) || (r.width * r.height > 0.5 * innerWidth * innerHeight);
+    }
     function box(r) { return { x: Math.round(r.left + ox), y: Math.round(r.top + oy), w: Math.round(r.width), h: Math.round(r.height) }; }
     function onScreen(r) { return r.width >= 2 && r.height >= 2 && r.bottom + oy > 0 && r.right + ox > 0 && r.top + oy < H && r.left + ox < W; }
     function look(cs) {
