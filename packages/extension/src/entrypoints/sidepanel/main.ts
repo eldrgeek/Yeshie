@@ -142,7 +142,7 @@ async function checkStatus() {
       statusEl.textContent = 'Connected';
       statusEl.className = 'connected';
     } else {
-      statusEl.textContent = 'Yeshie is offline \u2014 start a Claude listener session';
+      statusEl.textContent = 'No assistant is listening. Start the Yeshie relay and an assistant on this computer (setup: github.com/eldrgeek/Yeshie)';
       statusEl.className = 'offline';
     }
   } catch {
@@ -258,7 +258,7 @@ async function sendMessage() {
     if (resp?.error) {
       addMessageToTab(sendingTabId, 'error', resp.error);
     } else if (resp?.type === 'timeout') {
-      addMessageToTab(sendingTabId, 'error', 'No response \u2014 is a Claude listener running?');
+      addMessageToTab(sendingTabId, 'error', 'No response. Is an assistant connected to the Yeshie relay on this computer?');
     } else {
       handleResponseForTab(sendingTabId, resp, chatId);
     }
