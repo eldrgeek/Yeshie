@@ -12,7 +12,8 @@
 // Mike asked for the embeddable SDK; written by Claude Opus 5.5, 2026-11-29.
 import { setRuntimeHost } from '../../../src/run-step.js';
 import { createPageHost, type NavigateHook } from './page-host.js';
-import { runChain, resumeRun, hasSavedRun, saveActiveRun, abortedRuns, LAST_KEY, type ChainResult, type RunHooks } from './runner.js';
+import { runChain, resumeRun, hasSavedRun, savedRunSteps, saveActiveRun, abortedRuns, LAST_KEY, type ChainResult, type RunHooks } from './runner.js';
+import { rebaseRecipe } from '../../../src/rebase-recipe.js';
 import { mountAskBox, type AskBox } from './ask-box.js';
 import { planLocally, recipeId, recipeParams, type Plan } from './planner.js';
 
@@ -27,6 +28,12 @@ export interface YeshieOptions {
   planner?: (question: string, recipes: any[]) => Plan | null | Promise<Plan | null>;
   /** Show the "how do I..." box. Default true. */
   askBox?: boolean;
+  /**
+   * Origins the recipes were written for, e.g. ['https://app.yeshid.com']. When the page runs
+   * somewhere else (a Jared copy, staging, localhost), each recipe's absolute URLs and
+   * state-graph host patterns are rewritten to this page's origin. Default: none.
+   */
+  appOrigins?: string[];
   /** Register each recipe as a WebMCP tool when the browser supports it. Default true. */
   webmcp?: boolean;
   onStep?: RunHooks['onStep'];
@@ -79,7 +86,7 @@ function registerWebMCP(list: any[], run: YeshieInstance['run']): number {
 }
 
 export function init(opts: YeshieOptions = {}): YeshieInstance {
-  const list = asList(opts.recipes);
+  const list = asList(opts.recipes).map((p) => (opts.appOrigins?.length ? rebaseRecipe(p, opts.appOrigins, location.origin) : p));
   const host = createPageHost({ navigate: opts.navigate, beforeUnload: () => saveActiveRun() }, abortedRuns);
   setRuntimeHost(host);
   let current: string | null = null;
@@ -114,6 +121,9 @@ export function init(opts: YeshieOptions = {}): YeshieInstance {
   if (opts.askBox !== false && typeof document !== 'undefined') {
     box = mountAskBox({ plan: inst.plan, run: inst.run });
     inst.askBox = box;
+    // A run that reloaded the page: show the steps it already finished before going on.
+    const prior = savedRunSteps();
+    if (prior) prior.results.forEach((r, i) => box!.progress(r, i, prior.total));
   }
   if (opts.webmcp !== false) registerWebMCP(list, inst.run);
   inst.resumed = hasSavedRun() ? resumeRun(hooks()) : Promise.resolve(null);

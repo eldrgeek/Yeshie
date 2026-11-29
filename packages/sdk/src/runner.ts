@@ -136,6 +136,16 @@ export function runChain(payload: any, params: Record<string, string> = {}, hook
   return loop(run, 0, Date.now(), hooks);
 }
 
+/** The steps a saved run finished before the last page load, so a UI can show them again. */
+export function savedRunSteps(): { results: any[]; total: number } | null {
+  try {
+    const raw = store()?.getItem(RUN_KEY);
+    if (!raw) return null;
+    const s: SavedRun = JSON.parse(raw);
+    return { results: s.stepResults || [], total: s.payload?.chain?.length || 0 };
+  } catch { return null; }
+}
+
 /** True when a run was saved before the last page load. */
 export function hasSavedRun(): boolean {
   return !!store()?.getItem(RUN_KEY);

@@ -40,6 +40,34 @@ export function PRE_FIND_BY_LABEL(labelText: string) {
 }
 
 export function PRE_RESOLVE_TARGET(abstractTarget: any) {
+  // Local copy of PRE_FIND_BY_LABEL: executeScript sends only this function's own text, so a
+  // call to the exported helper fails in the page. tests/unit/page-helpers.test.ts keeps
+  // this copy identical to the export.
+  function PRE_FIND_BY_LABEL(labelText: string) {
+    const lower = labelText.toLowerCase();
+    for (const lb of document.querySelectorAll('.v-label')) {
+      if (lb.textContent?.trim().toLowerCase().includes(lower)) {
+        const inp = lb.closest('.v-input')?.querySelector('input,textarea') as HTMLInputElement | null;
+        if (inp) return { id: inp.id, selector: inp.id ? '#' + inp.id : null, found: true };
+      }
+    }
+    for (const div of document.querySelectorAll('.mb-2,.text-body-2')) {
+      if (div.textContent?.trim().toLowerCase().includes(lower) && !div.querySelector('input')) {
+        let sib = div.nextElementSibling;
+        while (sib) {
+          const inp = sib.querySelector('input,textarea') as HTMLInputElement | null;
+          if (inp) return { id: inp.id, selector: inp.id ? '#' + inp.id : null, found: true };
+          sib = sib.nextElementSibling;
+        }
+        const inp = div.parentElement?.nextElementSibling?.querySelector('input,textarea') as HTMLInputElement | null;
+        if (inp) return { id: inp.id, selector: inp.id ? '#' + inp.id : null, found: true };
+      }
+    }
+    const el = document.querySelector(`input[aria-label*="${labelText}" i],input[placeholder*="${labelText}" i]`) as HTMLInputElement | null;
+    if (el) return { id: el.id, selector: el.id ? '#' + el.id : null, found: true };
+    return { found: false, selector: null };
+  }
+
   const CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 
   // Produce a reload-stable selector — prefers test/a11y attributes over generated IDs
@@ -311,6 +339,41 @@ export function PRE_CAPTURE_SIGNATURE_BASELINE(signatures: any[] = []) {
 }
 
 export function PRE_MATCH_RESPONSE_SIGNATURES(signatures: any[] = [], initialUrl: string, baseline: Record<string, string | null> = {}, stateGraph: any = null) {
+  // Local copy of PRE_ASSESS_STATE: executeScript sends only this function's own text, so a
+  // call to the exported helper fails in the page. tests/unit/page-helpers.test.ts keeps
+  // this copy identical to the export.
+  function PRE_ASSESS_STATE(stateGraph: any, order?: string[]) {
+    function matchesSignal(sig: any) {
+      if (sig.type === 'url_matches') return !!sig.pattern && new RegExp(sig.pattern).test(window.location.href);
+      if (sig.type === 'url_not_matches') return !!sig.pattern && !new RegExp(sig.pattern).test(window.location.href);
+      if (sig.type === 'element_visible') return !!sig.selector && !!document.querySelector(sig.selector);
+      if (sig.type === 'element_absent') return !!sig.selector && !document.querySelector(sig.selector);
+      if (sig.type === 'element_text') return !!sig.selector && (document.querySelector(sig.selector)?.textContent?.includes(sig.text) ?? false);
+      if ((sig.type === 'attribute_change' || sig.type === 'attr_change') && sig.selector && sig.attribute) {
+        const el = document.querySelector(sig.selector);
+        return !!el && el.getAttribute(sig.attribute) === String(sig.value ?? '');
+      }
+      return false;
+    }
+    if (!stateGraph?.nodes) return { state: 'unknown', holds: {}, states: [] };
+    // Judge the nodes in the order the recipe wrote them. That order arrives
+    // as `order`, an array, because executeScript passes an object argument
+    // through Chromium's base::Value, whose dictionaries sort their keys: the
+    // page receives stateGraph.nodes in alphabetical order (measured inside
+    // the extension 2026-09-16). Without `order`, nodes are judged in the order
+    // they arrive. `state` is the first node that holds, `states` lists every
+    // node that holds in judging order, and `holds` gives each node's result.
+    const names: string[] = Array.isArray(order) ? order.filter((n) => !!stateGraph.nodes[n]) : Object.keys(stateGraph.nodes);
+    const holds: Record<string, boolean> = {};
+    const states: string[] = [];
+    for (const name of names) {
+      const node = stateGraph.nodes[name];
+      holds[name] = !!node.signals?.length && node.signals.every((sig: any) => matchesSignal(sig));
+      if (holds[name]) states.push(name);
+    }
+    return { state: states[0] || 'unknown', holds, states };
+  }
+
   const expanded: any[] = [];
   function flatten(sig: any) {
     if (!sig) return;

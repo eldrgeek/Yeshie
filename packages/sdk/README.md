@@ -26,7 +26,9 @@ something, and the app does it. The SDK runs the same recipes the extension runs
 | Ask box | `packages/sdk/src/ask-box.ts` | No |
 | Local planner | `packages/sdk/src/planner.ts` | The hosted planner will replace it |
 
-`init` options: `recipes`, `navigate` (an in-app router hook, e.g. `(url) => router.push(url)`;
+`init` options: `recipes`, `appOrigins` (the origins the recipes were written for; on any other
+origin, such as a Jared copy, staging or localhost, their absolute URLs and state-graph host
+patterns are rewritten to the page's origin by `src/rebase-recipe.ts`), `navigate` (an in-app router hook, e.g. `(url) => router.push(url)`;
 without it a navigate step reloads the page and the run resumes from `sessionStorage`),
 `planner`, `askBox` (default on), `webmcp` (default on: each recipe is registered as a WebMCP
 tool when `navigator.modelContext` exists), `onStep`, `onComplete`.
@@ -48,8 +50,9 @@ cd packages/sdk && npm ci && npm test
 `npm test` builds `dist/yeshie-sdk.js` and runs `test/onboard-e2e.mjs`: the live-verified recipe
 `sites/yeshid/tasks/01-user-add.payload.json`, unchanged, adds a person in a mock of YeshID's
 People pages served at `https://app.yeshid.com`, once from `yeshie.run()` and once from the ask
-box. It passes only if the recipe's own before/after count goes from 12 to 13. Set
+box, then a third time on a copy at `http://localhost` through `appOrigins`. Each passes only if
+the recipe's own before/after count goes from 12 to 13. Set
 `YESHIE_CHROMIUM` to a Chromium binary if your Playwright has none.
 
 Try it by hand: `npm run build && node demo/server.mjs`, then open http://localhost:4317/organization/people
-(the mock's state graph expects the YeshID host, so the full recipe only goes green in the test).
+(`appOrigins` maps the recipe onto localhost, so it goes green there too).

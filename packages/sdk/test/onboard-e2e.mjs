@@ -5,10 +5,13 @@
 // recipe's absolute URLs and state graph apply exactly as they would if YeshID shipped the SDK.
 //   1. API: yeshie.run('user-add', params), across full page loads and in-app routes.
 //   2. Ask box: a typed question, the params form, "Do it".
+//   3. On a copy: the same page served at http://localhost, where Yeshie.init's appOrigins
+//      rewrites the recipe's app.yeshid.com URLs and state patterns (src/rebase-recipe.ts).
 // Each passes only if the people count went up by one and the new name is in the table.
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { startServer } from '../demo/server.mjs';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const RECIPE = JSON.parse(readFileSync(here('../../../sites/yeshid/tasks/01-user-add.payload.json'), 'utf8'));
@@ -22,7 +25,7 @@ const browser = await chromium.launch(process.env.YESHIE_CHROMIUM ? { executable
 let failures = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) failures++; };
 
-async function newYeshidPage() {
+async function newYeshidPage(startUrl = 'https://app.yeshid.com/overview') {
   const ctx = await browser.newContext();
   await ctx.route('https://app.yeshid.com/**', (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -34,7 +37,7 @@ async function newYeshidPage() {
   const page = await ctx.newPage();
   page.on('dialog', (d) => { console.log('  dialog:', d.message()); d.dismiss(); });
   page.on('pageerror', (e) => console.log('  pageerror:', e.message));
-  await page.goto('https://app.yeshid.com/overview');
+  await page.goto(startUrl);
   await page.waitForFunction(() => !!window.yeshie);
   return page;
 }
@@ -90,7 +93,27 @@ try {
   check(r2.buffer.final_active_people?.numericValue === 13, 'ask box proof: people count went from 12 to 13');
   check(/Sam Okafor was created/.test(JSON.stringify(r2.buffer.confirmation_message || '')), 'ask box: the app confirmed Sam Okafor was created');
   await p2.waitForTimeout(300);
+  const listed = await ask.locator('ol li').count();
+  check(listed === r2.stepsExecuted, `ask box lists all ${r2.stepsExecuted} steps after the page reloads (shows ${listed})`);
   await p2.screenshot({ path: here('./ask-box-done.png') });
+
+  // 3. The same recipe on a copy of the app at another origin.
+  const server = await startServer(4319);
+  try {
+    const p3 = await newYeshidPage('http://localhost:4319/overview');
+    const wall0 = Date.now();
+    await p3.evaluate(() => {
+      window.yeshie.run('user-add', { first_name: 'Lee', last_name: 'Park', company_email: 'lee.park@example.com', backup_email: 'lee@gmail.example', start_date_preset: 'Immediately' });
+    });
+    const r3 = await finished(p3);
+    const wall = Date.now() - wall0;
+    report(r3);
+    check(r3.success, `on a copy at http://localhost:4319 the recipe goes green${r3.error ? ' (' + r3.error + ')' : ''}`);
+    check(r3.buffer.final_active_people?.numericValue === 13, 'copy proof: people count went from 12 to 13');
+    check(Math.abs(r3.durationMs - wall) < 1500, `reported duration ${r3.durationMs} ms matches wall time ${wall} ms across reloads`);
+  } finally {
+    server.close();
+  }
 } finally {
   await browser.close();
 }

@@ -94,8 +94,9 @@
 <script src="/yeshie-sdk.js"></script>
 <script>
   // The vendor's whole integration: load the SDK with the recipes this app offers.
+  // appOrigins lets the same recipe run on this page wherever it is served (a copy, localhost).
   fetch('/recipes/user-add.json').then((r) => r.json()).then((addPerson) => {
-    window.yeshie = Yeshie.init({ recipes: [addPerson] });
+    window.yeshie = Yeshie.init({ recipes: [addPerson], appOrigins: ['https://app.yeshid.com'] });
   });
 </script>
 </body>
