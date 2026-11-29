@@ -1,4 +1,5 @@
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -7,7 +8,7 @@ const projectRoot = resolve(__dirname, '../..');
 const bgPath = resolve(projectRoot, 'packages/extension/src/entrypoints/background.ts');
 
 // Read background.ts source for structural tests
-const bgSource = readFileSync(bgPath, 'utf-8');
+const bgSource = RUNTIME_SOURCE;
 
 // Load fixtures
 const loginHtml = readFileSync(resolve(__dirname, '../fixtures/yeshid-login.html'), 'utf-8');

@@ -9,6 +9,7 @@
  * query-recipes-chain.test.ts.
  */
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import ts from 'typescript';
 import { ContentStabilityTracker, expectedWaitState, quietMsOf, stateWaitMatched, waitStateGraph, wantsStable } from '../../src/wait-for.js';
 import { assertFailureMessage, assertNeedsPage, evaluateAssert } from '../../src/assert-step.js';
@@ -16,7 +17,7 @@ import { buildResponse } from '../../src/respond-step.js';
 import { createSurpriseEvidence } from '../../src/runtime-contract.js';
 import { RUNTIME_FEATURES } from '../../src/runtime-features.js';
 
-export const BACKGROUND = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+export const BACKGROUND = RUNTIME_SOURCE;
 
 /** Slice a two-space-indented function out of background.ts (it ends at the first "\n  }\n"). */
 export function sliceFn(src: string, header: string): string {

@@ -23,11 +23,12 @@
  *      selectors against Suno-shaped rows.
  */
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import ts from 'typescript';
 import { ContentStabilityTracker, expectedWaitState, quietMsOf, stateWaitMatched, waitStateGraph, wantsStable } from '../../src/wait-for.js';
 import { createSurpriseEvidence } from '../../src/runtime-contract.js';
 
-const BACKGROUND = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+const BACKGROUND = RUNTIME_SOURCE;
 const RECIPE = JSON.parse(readFileSync(new URL('../../sites/suno.com/tasks/03-create-song.payload.json', import.meta.url), 'utf8'));
 
 /** Slice a two-space-indented function out of background.ts (it ends at the first "\n  }\n"). */

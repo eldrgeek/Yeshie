@@ -20,12 +20,13 @@
  * address, so six rows contain both strings.
  */
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import ts from 'typescript';
 import { describeOptions, pickOptionIndex } from '../../src/select-option.js';
 import { pickRowIndex, rowMatches, rowScope } from '../../src/row-scope.js';
 import { createSurpriseEvidence } from '../../src/runtime-contract.js';
 
-const BACKGROUND = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+const BACKGROUND = RUNTIME_SOURCE;
 
 // The click page functions dispatch PointerEvents; jsdom may not define them.
 if (typeof (globalThis as any).PointerEvent === 'undefined') (globalThis as any).PointerEvent = MouseEvent;
