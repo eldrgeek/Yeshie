@@ -58,6 +58,17 @@ async function actText(tabId: number, text: string) {
 // half of the screen, the real app in a window of its own on the right half. The app is either a tab you
 // already granted with "pick", or an https address Jared asks for, which Yeshie opens fresh, so Jared
 // never reaches a tab you did not give it.
+// Per-tab zoom resets when the tab loads a new page, so it is set again after each load.
+const zoomed = new Map<number, number>();
+async function keepZoom(tabId: number) {
+  const zoom = zoomed.get(tabId);
+  if (!zoom) return;
+  await chrome.tabs.setZoomSettings(tabId, { mode: 'automatic', scope: 'per-tab' }).catch(() => {});
+  if (Math.abs((await chrome.tabs.getZoom(tabId).catch(() => 1)) - zoom) > 0.005) await chrome.tabs.setZoom(tabId, zoom).catch(() => {});
+}
+chrome.tabs.onUpdated.addListener((id, info) => { if (info.status && zoomed.has(id)) keepZoom(id); });
+chrome.tabs.onRemoved.addListener((id) => zoomed.delete(id));
+
 async function arrange(jaredTab: number, msg: any) {
   const n = (v: any, lo: number, hi: number) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
   const a = msg.area || {};
@@ -92,6 +103,15 @@ async function arrange(jaredTab: number, msg: any) {
   }
   await place(jt.windowId, left);
   await place(winId, right);
+  // A copy needs the page as a wide screen draws it: yeshid hides its sidebar in a half-screen window
+  // (Mike, 2026-11-29). Zoom this tab out until its page is at least minWidth CSS pixels wide, for this
+  // tab only, so the real app still fits beside Jared and other tabs of that site keep their zoom.
+  const minWidth = n(msg.minWidth, 320, 4000);
+  if (minWidth) {
+    const zoom = Math.max(0.33, Math.min(1, Math.floor((right.width / minWidth) * 100) / 100));
+    zoomed.set(tabId, zoom);
+    await keepZoom(tabId);
+  }
   if (!granted.has(jaredTab)) granted.set(jaredTab, new Set());
   granted.get(jaredTab)!.add(tabId);
   // Jared stays the tab you see on the left, and its window comes to the front.

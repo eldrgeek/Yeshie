@@ -83,6 +83,43 @@
         return out.length <= 20000 ? out : '';
       } catch { return ''; }
     }
+    function shownText(el) {
+      if (el.tagName === 'INPUT') return clean(el.value);
+      let out = '';
+      (function go(n) {
+        for (const k of n.childNodes) {
+          if (k.nodeType === 3) out += k.textContent;
+          else if (k.nodeType === 1) { const c = getComputedStyle(k); if (c.display === 'none' || hidden(k, c, k.getBoundingClientRect())) continue; if (BLOCKISH.has(c.display)) out += ' '; go(k); }
+        }
+      })(el);
+      return clean(out);
+    }
+    const glyphs = new Map();
+    function glyphPicture(el, cs, r) {
+      try {
+        const b = getComputedStyle(el, '::before');
+        const m = /^"(.+)"$/.exec(b.content || '');
+        if (!m || [...m[1]].length > 2 || b.fontFamily === pageFont) return '';
+        const size = parseFloat(b.fontSize) || r.height, alpha = parseFloat(cs.opacity) || 1;
+        const k = [m[1], b.fontFamily, size, b.color, alpha, Math.round(r.width), Math.round(r.height)].join('|');
+        if (glyphs.has(k)) return glyphs.get(k);
+        const z = 2, c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(r.width * z)); c.height = Math.max(1, Math.round(r.height * z));
+        const g = c.getContext('2d');
+        g.scale(z, z); g.globalAlpha = alpha; g.fillStyle = b.color; g.font = `${b.fontWeight} ${size}px ${b.fontFamily}`;
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(m[1], r.width / 2, r.height / 2);
+        const url = c.toDataURL('image/png');
+        glyphs.set(k, url);
+        return url;
+      } catch { return ''; }
+    }
+    function runsInline(n) {
+      if (n.tagName === 'BR') return true;
+      const c = getComputedStyle(n);
+      if (c.display !== 'inline' && c.display !== 'contents') return false;
+      const l = look(c);
+      return !(l.bg || l.border) && ![...n.children].some((k) => !runsInline(k));
+    }
     function box(r) { return { x: Math.round(r.left + ox), y: Math.round(r.top + oy), w: Math.round(r.width), h: Math.round(r.height) }; }
     function onScreen(r) { return r.width >= 2 && r.height >= 2 && r.bottom + oy > 0 && r.right + ox > 0 && r.top + oy < H && r.left + ox < W; }
     function look(cs) {
@@ -90,15 +127,34 @@
       const bg = solid(cs.backgroundColor);
       const grad = cs.backgroundImage && cs.backgroundImage !== 'none' && !/url\(/.test(cs.backgroundImage) ? cs.backgroundImage : null;
       if (grad) p.bg = grad; else if (bg) p.bg = bg;
-      const bw = parseFloat(cs.borderTopWidth) || parseFloat(cs.borderBottomWidth) || 0;
-      if (bw >= 1) { const bc = solid(cs.borderTopColor) || solid(cs.borderBottomColor); if (bc) p.border = bc; }
+      // Borders side by side: a table cell often has only a bottom rule, and its other sides keep the text
+      // colour with no width, which drew every yeshid People cell as a heavy dark box (2026-11-29).
+      const sides = ['Top', 'Right', 'Bottom', 'Left'].map((k) => { const w = parseFloat(cs[`border${k}Width`]) || 0; return w >= 1 && cs[`border${k}Style`] !== 'none' ? { w: Math.round(w), c: solid(cs[`border${k}Color`]) } : null; });
+      const drawn = sides.filter((x) => x && x.c);
+      if (drawn.length) {
+        p.border = drawn[0].c;
+        if (drawn.length < 4 || drawn.some((x) => x.w !== 1)) p.borderW = sides.map((x) => (x && x.c ? `${x.w}px` : '0')).join(' ');
+      }
       const radius = parseFloat(cs.borderTopLeftRadius) || 0;
       if (radius) p.radius = Math.round(radius);
-      if (cs.boxShadow && cs.boxShadow !== 'none') p.shadow = true;
+      if (cs.boxShadow && cs.boxShadow !== 'none') p.shadow = cs.boxShadow.length <= 400 ? cs.boxShadow : true;
       if (cs.transitionDuration && cs.transitionDuration.split(',').some(d => parseFloat(d) > 0)) p.transition = `${cs.transitionProperty} ${cs.transitionDuration}`;
       return p;
     }
     const pageFont = getComputedStyle(document.body).fontFamily;
+    // Words kept on one line (white-space: nowrap) or cut with "…" stay that way in the copy: yeshid's
+    // workflow rows ran their two lines together without it (2026-11-29).
+    function oneLine(cs, p) {
+      if (/nowrap|pre/.test(cs.whiteSpace) || cs.textWrapMode === 'nowrap') p.nowrap = true;
+      if (cs.textOverflow === 'ellipsis') p.ellipsis = true;
+      return p;
+    }
+    // Words meant only for screen readers ("Expand nav", sr-only): a 1px box that clips them.
+    function hidden(el, cs, r) {
+      if (/inset\(50%\)|inset\(100%\)/.test(cs.clipPath)) return true;
+      if (cs.clip && /rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(cs.clip)) return true;
+      return (cs.position === 'absolute' || cs.position === 'fixed') && (r.width <= 1 || r.height <= 1) && cs.overflow !== 'visible';
+    }
     function font(cs, p) {
       p.color = cs.color;
       if (cs.fontFamily !== pageFont) p.font = cs.fontFamily;
@@ -108,8 +164,27 @@
       if (cs.textAlign === 'center' || cs.textAlign === 'right') p.align = cs.textAlign;
       return p;
     }
+    // What a scrolling or clipping box (overflow other than visible) hides is not copied: yeshid's table
+    // scrolls sideways inside its card, and its hidden Labels column spilled past the card (2026-11-29).
+    let clip = null;
+    function meet(a, r) { const c = { left: Math.max(a ? a.left : -1e9, r.left), top: Math.max(a ? a.top : -1e9, r.top), right: Math.min(a ? a.right : 1e9, r.right), bottom: Math.min(a ? a.bottom : 1e9, r.bottom) }; c.width = Math.max(0, c.right - c.left); c.height = Math.max(0, c.bottom - c.top); return c; }
+    function walkKids(el, cs, r) {
+      const outer = clip;
+      if (el !== document.body && el !== document.documentElement && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) clip = meet(clip, r);
+      for (const child of el.children) walk(child);
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
+      clip = outer;
+    }
     function emit(el, role, r, props, label) {
       if (nodes.length >= max) return;
+      if (clip) {
+        const seen = meet(clip, r);
+        if (seen.width < 1 || seen.height < 1) return;
+        if (seen.width * seen.height < r.width * r.height - 1) {
+          if (role === 'panel' || role === 'text') r = seen;
+          else if (seen.width * seen.height < 0.5 * r.width * r.height) return;
+        }
+      }
       const b = box(r);
       const node = { id: uid(label || `${role}`), type: 'shape', props: { role, ...b, ...props } };
       nodes.push(node);
@@ -121,29 +196,53 @@
       if (nodes.length >= max || el.nodeType !== 1) return;
       if (opts.skip && el.matches && el.matches(opts.skip)) return;
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      // A checkbox drawn by an icon beside a see-through input (Vuetify, yeshid People rows): copy it as a
+      // check where the icon is.
+      if (parseFloat(cs.opacity) < 0.05) {
+        if (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) {
+          const seen = el.previousElementSibling || el.parentElement, rr = seen.getBoundingClientRect();
+          if (onScreen(rr)) emit(el, 'check', rr, { checked: Boolean(el.checked), color: getComputedStyle(seen).color }, el.getAttribute('aria-label') || 'check');
+        }
+        return;
+      }
       if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'].includes(el.tagName)) return;
       const r = el.getBoundingClientRect();
+      if (hidden(el, cs, r)) return;
       const role = roleOf(el);
       if (role === 'skip') return;
       const shown = onScreen(r);
       // A control laid out as a card (several lines, or block parts inside: yeshid's "People 34 Active in
       // YeshID") is copied as a clickable box, and its words, icons and inner layout are walked as parts of
       // their own, so the copy keeps its lines and styles instead of one underlined run of text.
-      if ((role === 'button' || role === 'link') && shown && isCard(el)) {
+      if ((role === 'button' || role === 'link') && shown && (isCard(el) || el.querySelector('svg, img, i[class]'))) {
         const p = look(cs);
         p.box = true;
-        p.label = clean(el.innerText || el.getAttribute('aria-label') || el.title).slice(0, 80);
+        const seen = shownText(el), all = clean(el.innerText);
+        p.label = (seen || clean(el.getAttribute('aria-label') || el.title) || all).slice(0, 80);
         if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
+        else if (!seen && all) p.title = all;
         if (role === 'link') p.href = el.href;
         emit(el, role, r, p, p.label || role);
-        for (const child of el.children) walk(child);
+        walkKids(el, cs, r);
         return;
       }
       if (role && shown) {
         const p = font(cs, look(cs));
         if ((role === 'link' || role === 'button') && /underline/.test(cs.textDecorationLine || '')) p.underline = true;
-        if (role === 'button' || role === 'link') p.text = clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title);
+        if (role === 'link' || role === 'button') {
+          // Where the words sit in the control, as the page lays them out (a flex button's justify-content).
+          const flex = /flex/.test(cs.display), j = flex ? cs.justifyContent : cs.textAlign;
+          p.justify = /center/.test(j) ? 'center' : /end|right/.test(j) ? 'end' : 'start';
+          if (!flex && el.tagName === 'BUTTON' && /^(start|-webkit-auto)?$/.test(cs.textAlign)) p.justify = 'center';
+          if (r.height >= (parseFloat(cs.fontSize) || 14) * 2.2 && !/nowrap/.test(cs.whiteSpace)) p.wrap = true;
+        }
+        if (role === 'button' || role === 'link') {
+          // Words only a screen reader gets (an icon button's "Expand nav") become its tooltip, not its label.
+          const seen = shownText(el), all = clean(el.innerText);
+          p.text = seen || (all ? '' : clean(el.value || ''));
+          if (!seen && all && !el.getAttribute('aria-label') && !el.title) p.title = all;
+        }
         if (role === 'input') { p.text = clean(el.isContentEditable ? el.innerText : el.value); p.placeholder = clean(el.placeholder || el.getAttribute('aria-placeholder') || el.dataset.placeholder); }
         if (role === 'select') { p.text = clean(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].textContent : el.value); p.options = el.options ? [...el.options].map(o => clean(o.textContent)) : [...el.querySelectorAll('[role=option]')].slice(0, 50).map(o => clean(o.textContent)); if (!el.options && !p.text) p.text = clean(el.innerText || el.getAttribute('aria-label')); }
         if (role === 'link') p.href = el.href;
@@ -151,11 +250,18 @@
         if (role === 'image' && el.tagName === 'IMG') { p.src = el.currentSrc || el.src; p.text = clean(el.alt); }
         if (role === 'icon') { p.text = ''; const svg = svgMarkup(el, r); if (svg) p.svg = svg; }
         if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
-        emit(el, role, r, p, el.getAttribute('aria-label') || (/[a-z0-9]/i.test(p.text || '') ? p.text : '') || el.title || el.id || (role === 'button' ? 'button' : role));
+        emit(el, role, r, p, el.getAttribute('aria-label') || p.title || (/[a-z0-9]/i.test(p.text || '') ? p.text : '') || el.title || el.id || (role === 'button' ? 'button' : role));
         return; // a control is copied whole
       }
       if (role === 'image' || role === 'icon') return;
-      if (shown && el !== document.body && el !== document.documentElement && r.width >= 20 && r.height >= 12) {
+      // An icon-font glyph (Material Design Icons in yeshid: search, chevrons, checkboxes, status dots) is drawn
+      // by ::before in a font Jared does not have, so it is copied as a small picture of itself.
+      if (!role && shown && !el.children.length && !clean(el.textContent)) {
+        const src = glyphPicture(el, cs, r);
+        if (src) { emit(el, 'image', r, { src, text: '' }, el.getAttribute('aria-label') || 'icon'); return; }
+      }
+      // Small filled shapes count too: a 6px status dot, an 8px progress bar.
+      if (shown && el !== document.body && el !== document.documentElement && (r.width >= 20 && r.height >= 12 || r.width >= 3 && r.height >= 3 && solid(cs.backgroundColor))) {
         const p = look(cs);
         if (p.bg || p.border || p.shadow) {
           // A panel as big as the screen is the page background, not a part.
@@ -164,12 +270,16 @@
       }
       const kids = [...el.childNodes];
       const ownText = clean(kids.filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
-      const inlineOnly = kids.every(n => n.nodeType !== 1 || (INLINE.has(n.tagName) && !n.querySelector('button,a,input,select,textarea,img,svg')));
+      // Words flow as one run only when every child is laid out inline. A span made a block or a flex box
+      // ("31" over "issues", a title over its date) is a part of its own, and so is a badge with a fill.
+      const inlineOnly = kids.every(n => n.nodeType !== 1 || (INLINE.has(n.tagName) && !n.querySelector('button,a,input,select,textarea,img,svg') && runsInline(n)));
       if (shown && inlineOnly && clean(el.innerText)) {
         const range = document.createRange();
         range.selectNodeContents(el);
         const tr = range.getBoundingClientRect();
-        emit(el, 'text', tr.width ? tr : r, font(cs, { text: clean(el.innerText) }), clean(el.innerText).split(' ').slice(0, 3).join(' '));
+        const p = oneLine(cs, font(cs, { text: clean(el.innerText) }));
+        // Words cut with "…" overflow their box; the box is what shows.
+        emit(el, 'text', p.ellipsis || !tr.width ? r : tr, p, clean(el.innerText).split(' ').slice(0, 3).join(' '));
         return;
       }
       if (shown && ownText) {
@@ -177,10 +287,9 @@
         const texts = kids.filter(n => n.nodeType === 3 && clean(n.textContent));
         range.setStartBefore(texts[0]);
         range.setEndAfter(texts[texts.length - 1]);
-        emit(el, 'text', range.getBoundingClientRect(), font(cs, { text: ownText }), ownText.split(' ').slice(0, 3).join(' '));
+        emit(el, 'text', range.getBoundingClientRect(), oneLine(cs, font(cs, { text: ownText })), ownText.split(' ').slice(0, 3).join(' '));
       }
-      for (const child of el.children) walk(child);
-      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
+      walkKids(el, cs, r);
     }
 
     walk(document.body);
