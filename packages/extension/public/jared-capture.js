@@ -64,6 +64,25 @@
       const r = el.getBoundingClientRect();
       return !!el.querySelector(PARTS) || (r.width * r.height > 0.5 * innerWidth * innerHeight);
     }
+    const BLOCKISH = new Set(['block', 'flex', 'grid', 'inline-flex', 'inline-grid', 'list-item', 'table']);
+    function isCard(el) {
+      if (!clean(el.innerText)) return false;
+      if (/\n/.test(String(el.innerText).trim())) return true;
+      return [...el.querySelectorAll('*')].some((c) => BLOCKISH.has(getComputedStyle(c).display) && clean(c.innerText) && clean(c.innerText) !== clean(el.innerText));
+    }
+    // An inline SVG (icon, donut chart) kept as its markup with its drawn colours, small enough to carry.
+    // Jared cleans it again before drawing it (library.js safeSvg).
+    function svgMarkup(el, r) {
+      try {
+        const copy = el.cloneNode(true);
+        const src = [el, ...el.querySelectorAll('*')], dst = [copy, ...copy.querySelectorAll('*')];
+        src.forEach((n, i) => { const c = getComputedStyle(n); const d = dst[i]; if (!d || !d.setAttribute) return;
+          for (const k of ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'color']) { const v = c.getPropertyValue(k); if (v && v !== 'none' || k === 'fill') d.style.setProperty(k, v); } });
+        copy.setAttribute('width', Math.round(r.width)); copy.setAttribute('height', Math.round(r.height));
+        const out = new XMLSerializer().serializeToString(copy);
+        return out.length <= 20000 ? out : '';
+      } catch { return ''; }
+    }
     function box(r) { return { x: Math.round(r.left + ox), y: Math.round(r.top + oy), w: Math.round(r.width), h: Math.round(r.height) }; }
     function onScreen(r) { return r.width >= 2 && r.height >= 2 && r.bottom + oy > 0 && r.right + ox > 0 && r.top + oy < H && r.left + ox < W; }
     function look(cs) {
@@ -108,15 +127,29 @@
       const role = roleOf(el);
       if (role === 'skip') return;
       const shown = onScreen(r);
+      // A control laid out as a card (several lines, or block parts inside: yeshid's "People 34 Active in
+      // YeshID") is copied as a clickable box, and its words, icons and inner layout are walked as parts of
+      // their own, so the copy keeps its lines and styles instead of one underlined run of text.
+      if ((role === 'button' || role === 'link') && shown && isCard(el)) {
+        const p = look(cs);
+        p.box = true;
+        p.label = clean(el.innerText || el.getAttribute('aria-label') || el.title).slice(0, 80);
+        if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
+        if (role === 'link') p.href = el.href;
+        emit(el, role, r, p, p.label || role);
+        for (const child of el.children) walk(child);
+        return;
+      }
       if (role && shown) {
         const p = font(cs, look(cs));
+        if ((role === 'link' || role === 'button') && /underline/.test(cs.textDecorationLine || '')) p.underline = true;
         if (role === 'button' || role === 'link') p.text = clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title);
         if (role === 'input') { p.text = clean(el.isContentEditable ? el.innerText : el.value); p.placeholder = clean(el.placeholder || el.getAttribute('aria-placeholder') || el.dataset.placeholder); }
         if (role === 'select') { p.text = clean(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].textContent : el.value); p.options = el.options ? [...el.options].map(o => clean(o.textContent)) : [...el.querySelectorAll('[role=option]')].slice(0, 50).map(o => clean(o.textContent)); if (!el.options && !p.text) p.text = clean(el.innerText || el.getAttribute('aria-label')); }
         if (role === 'link') p.href = el.href;
         if (role === 'check') p.checked = Boolean(el.checked);
         if (role === 'image' && el.tagName === 'IMG') { p.src = el.currentSrc || el.src; p.text = clean(el.alt); }
-        if (role === 'icon') p.text = '';
+        if (role === 'icon') { p.text = ''; const svg = svgMarkup(el, r); if (svg) p.svg = svg; }
         if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
         emit(el, role, r, p, el.getAttribute('aria-label') || (/[a-z0-9]/i.test(p.text || '') ? p.text : '') || el.title || el.id || (role === 'button' ? 'button' : role));
         return; // a control is copied whole
