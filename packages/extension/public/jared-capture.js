@@ -131,6 +131,21 @@
         return url;
       } catch { return ''; }
     }
+    function framePicture(el, r) {
+      try {
+        const vw = el.videoWidth || el.width, vh = el.videoHeight || el.height;
+        if (!vw || !vh || el.tagName === 'VIDEO' && el.readyState < 2) return '';
+        const z = Math.min(1, 640 / vw), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(vw * z)); c.height = Math.max(1, Math.round(vh * z));
+        c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.8); // throws on a cross-origin (tainted) frame: no picture then
+      } catch { return ''; }
+    }
+    // A control with a filled part inside it (a theme swatch, a count in a pill) is copied as a box with its
+    // parts, or the fill is lost: SOMA Rooms' Settings swatches came out as empty cards (2026-11-29).
+    function paintsInside(el) {
+      return [...el.querySelectorAll('*')].slice(0, 30).some((c) => { const k = getComputedStyle(c), b = c.getBoundingClientRect(); return b.width >= 3 && b.height >= 3 && (k.backgroundImage !== 'none' && !/url\(/.test(k.backgroundImage) || solid(k.backgroundColor)); });
+    }
     function runsInline(n) {
       if (n.tagName === 'BR') return true;
       const c = getComputedStyle(n);
@@ -144,7 +159,8 @@
       const p = {};
       const bg = solid(cs.backgroundColor);
       const grad = cs.backgroundImage && cs.backgroundImage !== 'none' && !/url\(/.test(cs.backgroundImage) ? cs.backgroundImage : null;
-      if (grad) p.bg = grad; else if (bg) p.bg = bg;
+      // A gradient over a colour keeps both layers (SOMA Rooms' backdrop is two glows over its base colour).
+      if (grad) p.bg = bg ? `${grad}, ${bg}` : grad; else if (bg) p.bg = bg;
       // Borders side by side: a table cell often has only a bottom rule, and its other sides keep the text
       // colour with no width, which drew every yeshid People cell as a heavy dark box (2026-11-29).
       const sides = ['Top', 'Right', 'Bottom', 'Left'].map((k) => { const w = parseFloat(cs[`border${k}Width`]) || 0; return w >= 1 && cs[`border${k}Style`] !== 'none' ? { w: Math.round(w), c: solid(cs[`border${k}Color`]) } : null; });
@@ -177,7 +193,8 @@
     function font(cs, p) {
       p.color = cs.color;
       if (cs.fontFamily !== pageFont) p.font = cs.fontFamily;
-      p.size = Math.round(parseFloat(cs.fontSize));
+      // Half pixels count: SOMA Rooms' small text is 12.5px, and 13 ran its footer into its links (2026-11-29).
+      p.size = Math.round(parseFloat(cs.fontSize) * 10) / 10;
       const wt = parseInt(cs.fontWeight, 10);
       if (wt && wt !== 400) p.weight = wt;
       if (cs.textAlign === 'center' || cs.textAlign === 'right') p.align = cs.textAlign;
@@ -188,14 +205,43 @@
     }
     // What a scrolling or clipping box (overflow other than visible) hides is not copied: yeshid's table
     // scrolls sideways inside its card, and its hidden Labels column spilled past the card (2026-11-29).
-    let clip = null;
+    let clip = null, screenBg = null;
     function meet(a, r) { const c = { left: Math.max(a ? a.left : -1e9, r.left), top: Math.max(a ? a.top : -1e9, r.top), right: Math.min(a ? a.right : 1e9, r.right), bottom: Math.min(a ? a.bottom : 1e9, r.bottom) }; c.width = Math.max(0, c.right - c.left); c.height = Math.max(0, c.bottom - c.top); return c; }
-    function walkKids(el, cs, r) {
+    function walkKids(el, cs, r, skip) {
       const outer = clip;
       if (el !== document.body && el !== document.documentElement && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) { clip = meet(clip, r); clip.radius = parseFloat(cs.borderTopLeftRadius) || 0; clip.box = r; }
-      for (const child of el.children) walk(child);
+      for (const child of el.children) if (!skip || !skip.has(child)) walk(child);
       if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
       clip = outer;
+    }
+    // A box's own words, as runs split where a part of their own sits between them: "New here? <a>…</a> ·"
+    // is two runs around the link, and a button's "Invite someone" beside its icon is one. Each run is
+    // measured on its own, so a run never stretches over the link after it (SOMA Rooms My rooms, 2026-11-29).
+    // Inline spans inside a run belong to it and are not walked again.
+    function textRuns(el) {
+      const runs = []; let cur = null;
+      for (const n of el.childNodes) {
+        const inline = n.nodeType === 3 || n.nodeType === 1 && INLINE.has(n.tagName) && !n.querySelector('button,a,input,select,textarea,img,svg') && runsInline(n);
+        if (!inline) { cur = null; continue; }
+        if (!cur) runs.push(cur = []);
+        cur.push(n);
+      }
+      return runs.map((nodes) => {
+        while (nodes.length && nodes[0].nodeType === 3 && !clean(nodes[0].textContent)) nodes.shift();
+        while (nodes.length && nodes[nodes.length - 1].nodeType === 3 && !clean(nodes[nodes.length - 1].textContent)) nodes.pop();
+        return { nodes, text: clean(nodes.map((n) => (n.nodeType === 3 ? n.textContent : n.innerText)).join('')) };
+      }).filter((x) => x.nodes.length && x.text);
+    }
+    function emitRuns(el, cs, runs) {
+      const used = new Set();
+      for (const { nodes, text } of runs) {
+        const range = document.createRange();
+        range.setStartBefore(nodes[0]); range.setEndAfter(nodes[nodes.length - 1]);
+        const rr = range.getBoundingClientRect();
+        for (const n of nodes) if (n.nodeType === 1) used.add(n);
+        if (rr.width && rr.height) emit(el, 'text', rr, oneLine(cs, font(cs, { text }), el), text.split(' ').slice(0, 3).join(' '));
+      }
+      return used;
     }
     function emit(el, role, r, props, label) {
       if (nodes.length >= max) return;
@@ -243,7 +289,7 @@
       // A control laid out as a card (several lines, or block parts inside: yeshid's "People 34 Active in
       // YeshID") is copied as a clickable box, and its words, icons and inner layout are walked as parts of
       // their own, so the copy keeps its lines and styles instead of one underlined run of text.
-      if ((role === 'button' || role === 'link') && shown && (isCard(el) || el.querySelector('svg, img, i[class]'))) {
+      if ((role === 'button' || role === 'link') && shown && (isCard(el) || el.querySelector('svg, img, i[class]') || paintsInside(el))) {
         const p = look(cs);
         p.box = true;
         const seen = shownText(el), all = clean(el.innerText);
@@ -252,7 +298,7 @@
         else if (!seen && all) p.title = all;
         if (role === 'link') p.href = el.href;
         emit(el, role, r, p, p.label || role);
-        walkKids(el, cs, r);
+        walkKids(el, cs, r, emitRuns(el, cs, textRuns(el)));
         return;
       }
       if (role && shown) {
@@ -271,11 +317,32 @@
           p.text = seen || (all ? '' : clean(el.value || ''));
           if (!seen && all && !el.getAttribute('aria-label') && !el.title) p.title = all;
         }
-        if (role === 'input') { p.text = clean(el.isContentEditable ? el.innerText : el.value); p.placeholder = clean(el.placeholder || el.getAttribute('aria-placeholder') || el.dataset.placeholder); }
+        if (role === 'input') {
+          p.text = clean(el.isContentEditable ? el.innerText : el.value); p.placeholder = clean(el.placeholder || el.getAttribute('aria-placeholder') || el.dataset.placeholder);
+          // The placeholder's own colour (the value keeps the box's), the box's padding, and a text area's
+          // words starting at the top, not the middle (SOMA Rooms, 2026-11-29).
+          if (p.placeholder) { const ph = getComputedStyle(el, '::placeholder').color; if (ph && ph !== cs.color) p.phColor = ph; }
+          p.pad = ['Top', 'Right', 'Bottom', 'Left'].map((k) => `${Math.round(parseFloat(cs[`padding${k}`]) || 0)}px`).join(' ');
+          if (el.tagName === 'TEXTAREA' || el.isContentEditable && r.height >= (parseFloat(cs.fontSize) || 14) * 2.6) p.multi = true;
+        }
         if (role === 'select') { p.text = clean(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].textContent : el.value); p.options = el.options ? [...el.options].map(o => clean(o.textContent)) : [...el.querySelectorAll('[role=option]')].slice(0, 50).map(o => clean(o.textContent)); if (!el.options && !p.text) p.text = clean(el.innerText || el.getAttribute('aria-label')); }
         if (role === 'link') p.href = el.href;
-        if (role === 'check') p.checked = Boolean(el.checked);
+        if (role === 'check') {
+          p.checked = Boolean(el.checked);
+          // A browser-drawn box looks as the browser draws it: in a dark colour scheme an unchecked box is a
+          // filled grey square, not an outline (SOMA Rooms' room list; colours read off Chromium's own).
+          if (el.tagName === 'INPUT' && (!cs.appearance || cs.appearance === 'auto' || /checkbox|radio/.test(cs.appearance))) {
+            const dark = /dark/.test(cs.colorScheme || ''), accent = cs.accentColor && cs.accentColor !== 'auto' ? cs.accentColor : dark ? 'rgb(153, 200, 255)' : 'rgb(0, 117, 255)';
+            p.native = true;
+            p.bg = p.checked ? accent : dark ? 'rgb(59, 59, 59)' : 'rgb(255, 255, 255)';
+            p.border = p.checked ? accent : dark ? 'rgb(133, 133, 133)' : 'rgb(118, 118, 118)';
+            p.color = dark ? 'rgb(27, 27, 27)' : 'rgb(255, 255, 255)';
+            p.radius = el.type === 'radio' ? Math.round(r.width / 2) : 2;
+          }
+        }
         if (role === 'image' && el.tagName === 'IMG') { p.src = el.currentSrc || el.src; p.text = clean(el.alt); }
+        // A video or canvas keeps the frame it shows now, as a picture (a call tile was an empty black box).
+        if (role === 'image' && el.tagName !== 'IMG') { const src = framePicture(el, r); if (src) p.src = src; }
         if (role === 'icon') { p.text = ''; const svg = svgMarkup(el, r); if (svg) p.svg = svg; }
         if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
         emit(el, role, r, p, el.getAttribute('aria-label') || p.title || (/[a-z0-9]/i.test(p.text || '') ? p.text : '') || el.title || el.id || (role === 'button' ? 'button' : role));
@@ -294,6 +361,8 @@
         if (p.bg || p.border || p.shadow) {
           // A panel as big as the screen is the page background, not a part.
           if (!(r.width >= W - 2 && r.height >= H - 2)) emit(el, 'panel', r, p, el.id || el.className && String(el.className).split(' ')[0] || 'panel');
+          // ...but its fill is the page's: SOMA Rooms paints its glow on a full-screen wrapper, not on body.
+          else if (p.bg) screenBg = p.bg;
         }
       }
       const kids = [...el.childNodes];
@@ -310,19 +379,12 @@
         emit(el, 'text', p.ellipsis || !tr.width ? r : tr, p, clean(el.innerText).split(' ').slice(0, 3).join(' '));
         return;
       }
-      if (shown && ownText) {
-        const range = document.createRange();
-        const texts = kids.filter(n => n.nodeType === 3 && clean(n.textContent));
-        range.setStartBefore(texts[0]);
-        range.setEndAfter(texts[texts.length - 1]);
-        emit(el, 'text', range.getBoundingClientRect(), oneLine(cs, font(cs, { text: ownText }), el), ownText.split(' ').slice(0, 3).join(' '));
-      }
-      walkKids(el, cs, r);
+      walkKids(el, cs, r, shown && ownText ? emitRuns(el, cs, textRuns(el)) : null);
     }
 
     walk(document.body);
     const bodyCs = getComputedStyle(document.body), htmlCs = getComputedStyle(document.documentElement);
-    const pageBg = [bodyCs, htmlCs].map(cs => (cs.backgroundImage !== 'none' && !/url\(/.test(cs.backgroundImage) ? cs.backgroundImage : null) || solid(cs.backgroundColor)).find(Boolean) || '#fff';
+    const pageBg = screenBg || [bodyCs, htmlCs].map(cs => (cs.backgroundImage !== 'none' && !/url\(/.test(cs.backgroundImage) ? cs.backgroundImage : null) || solid(cs.backgroundColor)).find(Boolean) || '#fff';
     window.__jaredEls = els;
     window.__jaredKeys = keys;
     return { url: location.href, title: document.title, w: W, h: H, bg: pageBg, color: bodyCs.color, font: bodyCs.fontFamily, nodes, keys };
