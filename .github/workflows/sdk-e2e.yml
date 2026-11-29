@@ -16,7 +16,8 @@ on:
 jobs:
   sdk:
     name: sdk-e2e
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is 26.04, which Playwright 1.59 cannot install browsers on (run 46267682897).
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
