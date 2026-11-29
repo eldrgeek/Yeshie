@@ -86,7 +86,8 @@ function registerWebMCP(list: any[], run: YeshieInstance['run']): number {
 }
 
 export function init(opts: YeshieOptions = {}): YeshieInstance {
-  const list = asList(opts.recipes).map((p) => (opts.appOrigins?.length ? rebaseRecipe(p, opts.appOrigins, location.origin) : p));
+  const rebase = (p: any) => (opts.appOrigins?.length ? rebaseRecipe(p, opts.appOrigins, location.origin) : p);
+  const list = asList(opts.recipes).map(rebase);
   const host = createPageHost({ navigate: opts.navigate, beforeUnload: () => saveActiveRun() }, abortedRuns);
   setRuntimeHost(host);
   let current: string | null = null;
@@ -98,7 +99,8 @@ export function init(opts: YeshieOptions = {}): YeshieInstance {
   });
 
   const find = (recipe: string | any) => {
-    if (typeof recipe !== 'string') return recipe;
+    // A recipe passed in whole is rebased like the registered ones.
+    if (typeof recipe !== 'string') return rebase(recipe);
     const p = list.find((x) => recipeId(x) === recipe);
     if (!p) throw new Error(`Yeshie: no recipe named ${recipe}`);
     return p;

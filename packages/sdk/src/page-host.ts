@@ -12,7 +12,8 @@
 // Mike asked for the embeddable SDK; written by Claude Opus 5.5, 2026-11-29.
 import type { RuntimeHost } from '../../../src/run-step.js';
 
-export type NavigateHook = (url: string) => void | Promise<void>;
+/** Return true from a memory router (the URL never changes), false when the app has no such screen. */
+export type NavigateHook = (url: string) => void | boolean | Promise<void | boolean>;
 
 export interface PageHostOptions {
   /** Called for in-app navigations, e.g. (url) => router.push(url). Without it, navigate reloads the page. */
@@ -142,17 +143,20 @@ export function createPageHost(opts: PageHostOptions = {}, aborted: Set<string> 
 
     async navigateAndWait(_tabId, url) {
       const target = new URL(url, location.href);
-      if (target.href === location.href) return { ok: true, url: location.href };
       if (target.origin !== location.origin) {
         throw new Error(`navigate to another origin (${target.origin}) needs the Yeshie extension`);
       }
       if (opts.navigate) {
-        await opts.navigate(target.pathname + target.search + target.hash);
+        const handled = await opts.navigate(target.pathname + target.search + target.hash);
+        // A memory router (the URL never changes) returns true: it has routed, so don't wait on the URL.
+        if (handled === true) { await sleep(settleMs); return { ok: true, url: target.href }; }
+        if (handled === false) throw new Error(`the app has no screen for ${target.pathname}`);
         const t0 = Date.now();
         while (location.href !== target.href && Date.now() - t0 < 5000) await sleep(50);
         await sleep(settleMs);
         return { ok: location.href === target.href, url: location.href };
       }
+      if (target.href === location.href) return { ok: true, url: location.href };
       // Full page load: the runner saves the run, then the next page resumes it.
       opts.beforeUnload?.(target.href);
       location.assign(target.href);
