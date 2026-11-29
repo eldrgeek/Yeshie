@@ -176,10 +176,11 @@
         return false;
       });
     }
+    function seeThrough(c) { const m = /rgba\([^)]*,\s*([\d.]+)\)$/.exec(c || ''); return Boolean(m) && parseFloat(m[1]) < 0.95; }
     function paints(n) {
       const k = getComputedStyle(n);
-      if (parseFloat(k.opacity) < 0.5 || k.visibility === 'hidden') return false;
-      return /^(IMG|VIDEO|CANVAS|svg)$/.test(n.tagName) || k.backgroundImage !== 'none' || Boolean(solid(k.backgroundColor)) && !/,\s*0?\.[0-4]\d*\)$/.test(k.backgroundColor);
+      if (parseFloat(k.opacity) < 0.9 || k.visibility === 'hidden') return false;
+      return /^(IMG|VIDEO|CANVAS|svg)$/.test(n.tagName) || k.backgroundImage !== 'none' || Boolean(solid(k.backgroundColor)) && !seeThrough(k.backgroundColor); // a dimming layer still shows what is under it
     }
     function runsInline(n) {
       if (n.tagName === 'BR') return true;
@@ -325,7 +326,13 @@
       keys.push(keyOf(node.props));
     }
 
+    // A fixed part is not cut by the scrolling boxes it sits in: SOMA Rooms' "+ New" backdrop lives inside the
+    // room list's scroller but covers the whole screen, header included (round 3).
     function walk(el) {
+      if (el.nodeType === 1 && clip && getComputedStyle(el).position === 'fixed') { const outer = clip; clip = null; try { walkOne(el); } finally { clip = outer; } return; }
+      walkOne(el);
+    }
+    function walkOne(el) {
       if (nodes.length >= max || el.nodeType !== 1) return;
       if (opts.skip && el.matches && el.matches(opts.skip)) return;
       const cs = getComputedStyle(el);
@@ -426,6 +433,8 @@
           // A panel as big as the screen is the page background, not a part.
           if (!(r.width >= W - 2 && r.height >= H - 2)) emit(el, 'panel', r, p, el.id || el.className && String(el.className).split(' ')[0] || 'panel');
           // ...but its fill is the page's: SOMA Rooms paints its glow on a full-screen wrapper, not on body.
+          // A see-through layer over the page (a dialog's dimming backdrop) is a part, drawn at its own colour.
+          else if (p.bg && /fixed|absolute/.test(cs.position) && (seeThrough(cs.backgroundColor) || parseFloat(cs.opacity) < 0.95)) emit(el, 'panel', r, parseFloat(cs.opacity) < 0.95 ? { ...p, opacity: Math.round(parseFloat(cs.opacity) * 100) / 100 } : p, 'scrim');
           else if (p.bg) screenBg = p.bg;
         }
       }
