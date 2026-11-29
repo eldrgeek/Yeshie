@@ -94,6 +94,25 @@
       })(el);
       return clean(out);
     }
+    const glyphs = new Map();
+    function glyphPicture(el, cs, r) {
+      try {
+        const b = getComputedStyle(el, '::before');
+        const m = /^"(.+)"$/.exec(b.content || '');
+        if (!m || [...m[1]].length > 2 || b.fontFamily === pageFont) return '';
+        const size = parseFloat(b.fontSize) || r.height, alpha = parseFloat(cs.opacity) || 1;
+        const k = [m[1], b.fontFamily, size, b.color, alpha, Math.round(r.width), Math.round(r.height)].join('|');
+        if (glyphs.has(k)) return glyphs.get(k);
+        const z = 2, c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(r.width * z)); c.height = Math.max(1, Math.round(r.height * z));
+        const g = c.getContext('2d');
+        g.scale(z, z); g.globalAlpha = alpha; g.fillStyle = b.color; g.font = `${b.fontWeight} ${size}px ${b.fontFamily}`;
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(m[1], r.width / 2, r.height / 2);
+        const url = c.toDataURL('image/png');
+        glyphs.set(k, url);
+        return url;
+      } catch { return ''; }
+    }
     function runsInline(n) {
       if (n.tagName === 'BR') return true;
       const c = getComputedStyle(n);
@@ -118,7 +137,7 @@
       }
       const radius = parseFloat(cs.borderTopLeftRadius) || 0;
       if (radius) p.radius = Math.round(radius);
-      if (cs.boxShadow && cs.boxShadow !== 'none') p.shadow = true;
+      if (cs.boxShadow && cs.boxShadow !== 'none') p.shadow = cs.boxShadow.length <= 400 ? cs.boxShadow : true;
       if (cs.transitionDuration && cs.transitionDuration.split(',').some(d => parseFloat(d) > 0)) p.transition = `${cs.transitionProperty} ${cs.transitionDuration}`;
       return p;
     }
@@ -145,8 +164,27 @@
       if (cs.textAlign === 'center' || cs.textAlign === 'right') p.align = cs.textAlign;
       return p;
     }
+    // What a scrolling or clipping box (overflow other than visible) hides is not copied: yeshid's table
+    // scrolls sideways inside its card, and its hidden Labels column spilled past the card (2026-11-29).
+    let clip = null;
+    function meet(a, r) { const c = { left: Math.max(a ? a.left : -1e9, r.left), top: Math.max(a ? a.top : -1e9, r.top), right: Math.min(a ? a.right : 1e9, r.right), bottom: Math.min(a ? a.bottom : 1e9, r.bottom) }; c.width = Math.max(0, c.right - c.left); c.height = Math.max(0, c.bottom - c.top); return c; }
+    function walkKids(el, cs, r) {
+      const outer = clip;
+      if (el !== document.body && el !== document.documentElement && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) clip = meet(clip, r);
+      for (const child of el.children) walk(child);
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
+      clip = outer;
+    }
     function emit(el, role, r, props, label) {
       if (nodes.length >= max) return;
+      if (clip) {
+        const seen = meet(clip, r);
+        if (seen.width < 1 || seen.height < 1) return;
+        if (seen.width * seen.height < r.width * r.height - 1) {
+          if (role === 'panel' || role === 'text') r = seen;
+          else if (seen.width * seen.height < 0.5 * r.width * r.height) return;
+        }
+      }
       const b = box(r);
       const node = { id: uid(label || `${role}`), type: 'shape', props: { role, ...b, ...props } };
       nodes.push(node);
@@ -158,7 +196,16 @@
       if (nodes.length >= max || el.nodeType !== 1) return;
       if (opts.skip && el.matches && el.matches(opts.skip)) return;
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      // A checkbox drawn by an icon beside a see-through input (Vuetify, yeshid People rows): copy it as a
+      // check where the icon is.
+      if (parseFloat(cs.opacity) < 0.05) {
+        if (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) {
+          const seen = el.previousElementSibling || el.parentElement, rr = seen.getBoundingClientRect();
+          if (onScreen(rr)) emit(el, 'check', rr, { checked: Boolean(el.checked), color: getComputedStyle(seen).color }, el.getAttribute('aria-label') || 'check');
+        }
+        return;
+      }
       if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'].includes(el.tagName)) return;
       const r = el.getBoundingClientRect();
       if (hidden(el, cs, r)) return;
@@ -168,19 +215,28 @@
       // A control laid out as a card (several lines, or block parts inside: yeshid's "People 34 Active in
       // YeshID") is copied as a clickable box, and its words, icons and inner layout are walked as parts of
       // their own, so the copy keeps its lines and styles instead of one underlined run of text.
-      if ((role === 'button' || role === 'link') && shown && isCard(el)) {
+      if ((role === 'button' || role === 'link') && shown && (isCard(el) || el.querySelector('svg, img, i[class]'))) {
         const p = look(cs);
         p.box = true;
-        p.label = clean(el.innerText || el.getAttribute('aria-label') || el.title).slice(0, 80);
+        const seen = shownText(el), all = clean(el.innerText);
+        p.label = (seen || clean(el.getAttribute('aria-label') || el.title) || all).slice(0, 80);
         if (el.getAttribute('aria-label') || el.title) p.title = clean(el.getAttribute('aria-label') || el.title);
+        else if (!seen && all) p.title = all;
         if (role === 'link') p.href = el.href;
         emit(el, role, r, p, p.label || role);
-        for (const child of el.children) walk(child);
+        walkKids(el, cs, r);
         return;
       }
       if (role && shown) {
         const p = font(cs, look(cs));
         if ((role === 'link' || role === 'button') && /underline/.test(cs.textDecorationLine || '')) p.underline = true;
+        if (role === 'link' || role === 'button') {
+          // Where the words sit in the control, as the page lays them out (a flex button's justify-content).
+          const flex = /flex/.test(cs.display), j = flex ? cs.justifyContent : cs.textAlign;
+          p.justify = /center/.test(j) ? 'center' : /end|right/.test(j) ? 'end' : 'start';
+          if (!flex && el.tagName === 'BUTTON' && /^(start|-webkit-auto)?$/.test(cs.textAlign)) p.justify = 'center';
+          if (r.height >= (parseFloat(cs.fontSize) || 14) * 2.2 && !/nowrap/.test(cs.whiteSpace)) p.wrap = true;
+        }
         if (role === 'button' || role === 'link') {
           // Words only a screen reader gets (an icon button's "Expand nav") become its tooltip, not its label.
           const seen = shownText(el), all = clean(el.innerText);
@@ -198,7 +254,14 @@
         return; // a control is copied whole
       }
       if (role === 'image' || role === 'icon') return;
-      if (shown && el !== document.body && el !== document.documentElement && r.width >= 20 && r.height >= 12) {
+      // An icon-font glyph (Material Design Icons in yeshid: search, chevrons, checkboxes, status dots) is drawn
+      // by ::before in a font Jared does not have, so it is copied as a small picture of itself.
+      if (!role && shown && !el.children.length && !clean(el.textContent)) {
+        const src = glyphPicture(el, cs, r);
+        if (src) { emit(el, 'image', r, { src, text: '' }, el.getAttribute('aria-label') || 'icon'); return; }
+      }
+      // Small filled shapes count too: a 6px status dot, an 8px progress bar.
+      if (shown && el !== document.body && el !== document.documentElement && (r.width >= 20 && r.height >= 12 || r.width >= 3 && r.height >= 3 && solid(cs.backgroundColor))) {
         const p = look(cs);
         if (p.bg || p.border || p.shadow) {
           // A panel as big as the screen is the page background, not a part.
@@ -226,8 +289,7 @@
         range.setEndAfter(texts[texts.length - 1]);
         emit(el, 'text', range.getBoundingClientRect(), oneLine(cs, font(cs, { text: ownText })), ownText.split(' ').slice(0, 3).join(' '));
       }
-      for (const child of el.children) walk(child);
-      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
+      walkKids(el, cs, r);
     }
 
     walk(document.body);
