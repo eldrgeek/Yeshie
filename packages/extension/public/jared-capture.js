@@ -112,7 +112,7 @@
         const p = font(cs, look(cs));
         if (role === 'button' || role === 'link') p.text = clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title);
         if (role === 'input') { p.text = clean(el.isContentEditable ? el.innerText : el.value); p.placeholder = clean(el.placeholder || el.getAttribute('aria-placeholder') || el.dataset.placeholder); }
-        if (role === 'select') { p.text = clean(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].textContent : el.value); p.options = [...el.options].map(o => clean(o.textContent)); }
+        if (role === 'select') { p.text = clean(el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].textContent : el.value); p.options = el.options ? [...el.options].map(o => clean(o.textContent)) : [...el.querySelectorAll('[role=option]')].slice(0, 50).map(o => clean(o.textContent)); if (!el.options && !p.text) p.text = clean(el.innerText || el.getAttribute('aria-label')); }
         if (role === 'link') p.href = el.href;
         if (role === 'check') p.checked = Boolean(el.checked);
         if (role === 'image' && el.tagName === 'IMG') { p.src = el.currentSrc || el.src; p.text = clean(el.alt); }
