@@ -13,11 +13,9 @@
 //
 // The whole page, not only what is on screen (full: true, the default): positions are page positions.
 // Puppet (Mike, 2026-11-28: "as I act on the Jared version, you do the same thing in the live version"):
-// once loaded, the page answers Jared. Jared sends { type: 'jared-act', key, prefix }; the page clicks
-// the element behind that part, waits for the page to settle, copies it again and sends back
-// { type: 'jared-state', ok, capture }. Only Jared's own site (where this script came from) can drive it.
+// once loaded, the page answers Jared through Yeshie: window.jaredAct(key, prefix) clicks the element
+// behind that part, waits for the page to settle, and copies it again.
 (function () {
-  const HOME = (() => { try { return new URL(document.currentScript.src).origin; } catch { return null; } })();
   function capture(opts = {}) {
     const max = opts.max || 2500;
     const full = opts.full !== false;
@@ -94,6 +92,26 @@
       })(el);
       return clean(out);
     }
+    // A filled bar drawn by ::before or ::after (yeshid's active-tab underline is a 2px ::after).
+    function pseudoBars(el, r) {
+      for (const which of ['::before', '::after']) {
+        const c = getComputedStyle(el, which);
+        if (!c.content || c.content === 'none' || c.content === 'normal' || c.display === 'none') continue;
+        const bg = solid(c.backgroundColor);
+        if (!bg || parseFloat(c.opacity) < 0.05 || c.visibility === 'hidden' || (c.position !== 'absolute' && c.position !== 'fixed')) continue;
+        const px = (v) => (/px$/.test(v) ? parseFloat(v) : null);
+        const L = px(c.left), R = px(c.right), T = px(c.top), B = px(c.bottom);
+        let w = px(c.width), h = px(c.height);
+        if (w == null && L != null && R != null) w = r.width - L - R;
+        if (h == null && T != null && B != null) h = r.height - T - B;
+        if (!w || !h || w < 1 || h < 1) continue;
+        const x = L != null ? r.left + L : R != null ? r.right - R - w : r.left;
+        const y = T != null ? r.top + T : B != null ? r.bottom - B - h : r.top;
+        const p = { bg };
+        const rad = parseFloat(c.borderTopLeftRadius); if (rad) p.radius = Math.round(rad);
+        emit(el, 'panel', { left: x, top: y, width: w, height: h, right: x + w, bottom: y + h }, p, 'bar');
+      }
+    }
     const glyphs = new Map();
     function glyphPicture(el, cs, r) {
       try {
@@ -163,6 +181,9 @@
       const wt = parseInt(cs.fontWeight, 10);
       if (wt && wt !== 400) p.weight = wt;
       if (cs.textAlign === 'center' || cs.textAlign === 'right') p.align = cs.textAlign;
+      // The page's own line spacing and letter spacing, so stacked lines sit as they do there.
+      const lh = parseFloat(cs.lineHeight); if (lh) p.lh = Math.round(lh * 10) / 10;
+      const ls = parseFloat(cs.letterSpacing); if (ls) p.ls = Math.round(ls * 100) / 100;
       return p;
     }
     // What a scrolling or clipping box (overflow other than visible) hides is not copied: yeshid's table
@@ -171,7 +192,7 @@
     function meet(a, r) { const c = { left: Math.max(a ? a.left : -1e9, r.left), top: Math.max(a ? a.top : -1e9, r.top), right: Math.min(a ? a.right : 1e9, r.right), bottom: Math.min(a ? a.bottom : 1e9, r.bottom) }; c.width = Math.max(0, c.right - c.left); c.height = Math.max(0, c.bottom - c.top); return c; }
     function walkKids(el, cs, r) {
       const outer = clip;
-      if (el !== document.body && el !== document.documentElement && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) clip = meet(clip, r);
+      if (el !== document.body && el !== document.documentElement && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) { clip = meet(clip, r); clip.radius = parseFloat(cs.borderTopLeftRadius) || 0; clip.box = r; }
       for (const child of el.children) walk(child);
       if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child);
       clip = outer;
@@ -186,6 +207,8 @@
           else if (seen.width * seen.height < 0.5 * r.width * r.height) return;
         }
       }
+      // A picture or icon cut round by the box around it (an avatar in a circle) keeps that roundness.
+      if ((role === 'image' || role === 'icon') && clip && clip.radius && !props.radius && clip.box && Math.abs(clip.box.width - r.width) <= 3 && Math.abs(clip.box.height - r.height) <= 3) props = { ...props, radius: Math.round(clip.radius) };
       const b = box(r);
       const node = { id: uid(label || `${role}`), type: 'shape', props: { role, ...b, ...props } };
       nodes.push(node);
@@ -203,7 +226,10 @@
       if (parseFloat(cs.opacity) < 0.05) {
         if (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) {
           const seen = el.previousElementSibling || el.parentElement, rr = seen.getBoundingClientRect();
-          if (onScreen(rr)) emit(el, 'check', rr, { checked: Boolean(el.checked), color: getComputedStyle(seen).color }, el.getAttribute('aria-label') || 'check');
+          // The icon beside it is copied as itself (a glyph or an SVG); a second, generic box on top drew
+          // every yeshid row's checkbox twice (Codex review, 2026-11-29).
+          const drawn = seen !== el.parentElement && (seen.querySelector('svg') || /^"/.test(getComputedStyle(seen, '::before').content || ''));
+          if (!drawn && onScreen(rr)) emit(el, 'check', rr, { checked: Boolean(el.checked), color: getComputedStyle(seen).color }, el.getAttribute('aria-label') || 'check');
         }
         return;
       }
@@ -213,6 +239,7 @@
       const role = roleOf(el);
       if (role === 'skip') return;
       const shown = onScreen(r);
+      if (shown) pseudoBars(el, r);
       // A control laid out as a card (several lines, or block parts inside: yeshid's "People 34 Active in
       // YeshID") is copied as a clickable box, and its words, icons and inner layout are walked as parts of
       // their own, so the copy keeps its lines and styles instead of one underlined run of text.
@@ -380,11 +407,4 @@
   window.jaredActText = actText;
   // How well this page (or frame) matches, without clicking, so the caller can pick one frame to click.
   window.jaredFindText = (text) => { const h = findByText(text); return h ? { score: h.score, len: h.len } : null; };
-  // The bookmarklet route: Jared's window sends messages. An extension (Yeshie) calls jaredAct itself,
-  // and its injected copy has no home site, so it listens to no messages.
-  if (HOME) window.addEventListener('message', async (e) => {
-    const m = e.data;
-    if (!m || m.type !== 'jared-act' || !e.source || e.origin !== HOME) return;
-    e.source.postMessage({ type: 'jared-state', id: m.id, ...(await act(m.key, m.prefix || '')) }, e.origin);
-  });
 })();
