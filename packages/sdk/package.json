@@ -1,0 +1,16 @@
+{
+  "name": "@yeshie/sdk",
+  "version": "0.1.0",
+  "description": "Embed Yeshie in your own web app: users ask how to do something, and the app does it.",
+  "type": "module",
+  "main": "dist/yeshie-sdk.esm.js",
+  "browser": "dist/yeshie-sdk.js",
+  "files": ["dist"],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node test/onboard-e2e.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

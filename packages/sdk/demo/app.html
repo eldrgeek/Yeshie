@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock YeshID (SDK demo)</title>
+<!--
+  A stand-in for YeshID's People pages, used to prove the embeddable SDK with the live-verified
+  recipe sites/yeshid/tasks/01-user-add.payload.json, unchanged. It copies the hooks that recipe
+  depends on, as its own notes record them from live surveys (2026-07-10/11): data-cy wrappers,
+  Vuetify .v-input/.v-label markup, the "1-10 of N" table footer, the in-app "Create person"
+  route /organization/people/create, the start-date activator, and the redirect to
+  /workflows/<id> with a snackbar. Form state lives in JS (like Vue's v-model), so typing only
+  counts if input events fire. The test serves this page at https://app.yeshid.com so the
+  recipe's absolute URLs and state graph apply as they would in YeshID's own app.
+  Mike asked for the embeddable SDK; written by Claude Opus 5.5, 2026-11-29.
+-->
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
+  header { display: flex; justify-content: space-between; padding: 12px 20px; background: #24292f; color: #fff; }
+  header a { color: #fff; margin-right: 16px; }
+  main { max-width: 760px; margin: 24px auto; padding: 0 16px; }
+  .v-input { margin: 10px 0; } .v-label { display: block; font-size: 13px; color: #57606a; }
+  .v-field input { width: 100%; padding: 8px; font: inherit; box-sizing: border-box; }
+  button { font: inherit; padding: 8px 14px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; background: #fff; } td, th { border-bottom: 1px solid #d0d7de; padding: 6px 8px; text-align: left; }
+  .v-data-table-footer__info { padding: 6px 8px; color: #57606a; font-size: 13px; }
+  .v-overlay { display: none; } .v-overlay--active { display: block; border: 1px solid #d0d7de; background: #fff; width: 220px; }
+  .v-list-item { padding: 6px 10px; cursor: pointer; }
+  .v-snackbar { position: fixed; left: 16px; bottom: 16px; background: #1a7f37; color: #fff; padding: 10px 14px; border-radius: 6px; display: none; }
+  .v-snackbar--active { display: block; }
+</style>
+</head>
+<body>
+<header><nav><a href="/overview">Overview</a><a href="/organization/people">People</a></nav><span data-cy="username">Demo Admin</span></header>
+<main id="view"></main>
+<div class="v-snackbar" role="status"><div class="v-snackbar__content"></div></div>
+<script>
+  const SEED = [['Ada','Lovelace'],['Alan','Turing'],['Grace','Hopper'],['Edsger','Dijkstra'],['Barbara','Liskov'],['Donald','Knuth'],['Margaret','Hamilton'],['Ken','Thompson'],['Radia','Perlman'],['John','McCarthy'],['Frances','Allen'],['Tony','Hoare']]
+    .map(([first, last]) => ({ first, last, email: `${first}.${last}@example.com`.toLowerCase() }));
+  const people = () => JSON.parse(localStorage.getItem('mock-people') || JSON.stringify(SEED));
+  const save = (p) => localStorage.setItem('mock-people', JSON.stringify(p));
+  const view = document.getElementById('view');
+  const go = (path) => { history.pushState({}, '', path); render(); };
+  window.addEventListener('popstate', render);
+
+  function field(cy, label) {
+    return `<div class="v-input"><div class="v-field" data-cy="${cy}"><label class="v-label v-field-label">${label}</label><input data-k="${cy}"></div></div>`;
+  }
+
+  function render() {
+    const path = location.pathname;
+    if (path === '/organization/people') {
+      const all = people();
+      view.innerHTML = `<h1>People</h1><button type="button" id="open-create">Create person</button>
+        <table data-cy="user-table"><thead><tr><th>Name</th><th>Email</th></tr></thead><tbody>${
+        all.slice(0, 10).map((p) => `<tr><td>${p.first} ${p.last}</td><td>${p.email}</td></tr>`).join('')}</tbody></table>
+        <div class="v-data-table-footer"><div class="v-data-table-footer__info">1-${Math.min(10, all.length)} of ${all.length}</div></div>`;
+      document.getElementById('open-create').onclick = () => go('/organization/people/create');
+    } else if (path === '/organization/people/create') {
+      const state = {};
+      view.innerHTML = `<h1>Create a person</h1>
+        ${field('first-name-input', 'First name')}${field('last-name-input', 'Last name')}
+        ${field('company-email-input', 'Company email')}${field('recovery-email-input', 'Personal email (recovery)')}
+        <div><button type="button" data-cy="schedule-user-activator">Select start date (Optional)</button>
+          <div class="v-overlay v-menu"><div class="v-list-item" role="option">Immediately</div><div class="v-list-item" role="option">Monday morning</div></div></div>
+        <p><button type="button" class="v-btn v-btn--variant-flat" id="submit">Create person</button></p>`;
+      // v-model style: state changes only on input events; the DOM value alone is not enough.
+      view.querySelectorAll('input[data-k]').forEach((el) => el.addEventListener('input', () => { state[el.dataset.k] = el.value; }));
+      const menu = view.querySelector('.v-overlay');
+      view.querySelector('[data-cy="schedule-user-activator"]').onclick = () => menu.classList.add('v-overlay--active');
+      menu.querySelectorAll('.v-list-item').forEach((o) => o.onclick = () => { state.start = o.textContent; menu.classList.remove('v-overlay--active'); });
+      document.getElementById('submit').onclick = () => {
+        const need = ['first-name-input', 'last-name-input', 'company-email-input', 'recovery-email-input'];
+        if (need.some((k) => !state[k])) { snackbar('Error: all fields are required', true); return; }
+        const p = people(); p.push({ first: state['first-name-input'], last: state['last-name-input'], email: state['company-email-input'] }); save(p);
+        go('/workflows/' + Math.random().toString(16).slice(2, 10));
+        snackbar(`${state['first-name-input']} ${state['last-name-input']} was created and onboarding started`);
+      };
+    } else if (path.startsWith('/workflows/')) {
+      view.innerHTML = `<h1>Onboarding workflow</h1><p>Started.</p>`;
+    } else {
+      view.innerHTML = `<h1>Overview</h1><p>${people().length} people in this organization.</p>`;
+    }
+  }
+  function snackbar(text, bad) {
+    const bar = document.querySelector('.v-snackbar');
+    bar.querySelector('.v-snackbar__content').textContent = text;
+    bar.style.background = bad ? '#cf222e' : '';
+    bar.classList.add('v-snackbar--active');
+  }
+  render();
+</script>
+<script src="/yeshie-sdk.js"></script>
+<script>
+  // The vendor's whole integration: load the SDK with the recipes this app offers.
+  fetch('/recipes/user-add.json').then((r) => r.json()).then((addPerson) => {
+    window.yeshie = Yeshie.init({ recipes: [addPerson] });
+  });
+</script>
+</body>
+</html>

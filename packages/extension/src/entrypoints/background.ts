@@ -690,8 +690,7 @@ export default defineBackground(() => {
     }
   });
 
-  // ── Helpers ──────────────────────────────────────────────────────────────────
-  // ── Pre-bundled functions: see src/page-helpers.ts ─────────────────────────
+  // Helpers, page functions and executeStep live in src/run-step.ts and src/page-helpers.ts.
 
 
 

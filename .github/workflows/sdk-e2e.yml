@@ -1,0 +1,35 @@
+name: SDK e2e
+
+on:
+  pull_request:
+    paths:
+      - 'packages/sdk/**'
+      - 'src/**'
+      - 'sites/yeshid/tasks/01-user-add.payload.json'
+      - '.github/workflows/sdk-e2e.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'packages/sdk/**'
+      - 'src/**'
+
+jobs:
+  sdk:
+    name: sdk-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/sdk/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix packages/sdk
+      - run: npx playwright install --with-deps chromium
+      - run: npm test --prefix packages/sdk
