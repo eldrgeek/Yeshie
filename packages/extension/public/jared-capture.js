@@ -131,13 +131,24 @@
         return url;
       } catch { return ''; }
     }
+    // Drawn as the page shows it: cropped to fill (object-fit: cover) or letterboxed (contain), and mirrored
+    // when the page flips it (a self-view tile is scaleX(-1)). SOMA Rooms call screens, round 2.
     function framePicture(el, r) {
       try {
         const vw = el.videoWidth || el.width, vh = el.videoHeight || el.height;
-        if (!vw || !vh || el.tagName === 'VIDEO' && el.readyState < 2) return '';
-        const z = Math.min(1, 640 / vw), c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(vw * z)); c.height = Math.max(1, Math.round(vh * z));
-        c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+        if (!vw || !vh || el.tagName === 'VIDEO' && el.readyState < 2 || !r.width || !r.height) return '';
+        const cs = getComputedStyle(el), fit = cs.objectFit;
+        const z = Math.min(2, 640 / r.width), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(r.width * z)); c.height = Math.max(1, Math.round(r.height * z));
+        const g = c.getContext('2d');
+        const m = /matrix\(([^)]+)\)/.exec(cs.transform || '');
+        if (m && parseFloat(m[1].split(',')[0]) < 0) { g.translate(c.width, 0); g.scale(-1, 1); }
+        if (fit === 'fill') g.drawImage(el, 0, 0, c.width, c.height);
+        else {
+          const k = fit === 'cover' ? Math.max(c.width / vw, c.height / vh) : Math.min(c.width / vw, c.height / vh, fit === 'scale-down' ? z : Infinity);
+          const dw = vw * k, dh = vh * k;
+          g.drawImage(el, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+        }
         return c.toDataURL('image/jpeg', 0.8); // throws on a cross-origin (tainted) frame: no picture then
       } catch { return ''; }
     }
@@ -145,6 +156,30 @@
     // parts, or the fill is lost: SOMA Rooms' Settings swatches came out as empty cards (2026-11-29).
     function paintsInside(el) {
       return [...el.querySelectorAll('*')].slice(0, 30).some((c) => { const k = getComputedStyle(c), b = c.getBoundingClientRect(); return b.width >= 3 && b.height >= 3 && (k.backgroundImage !== 'none' && !/url\(/.test(k.backgroundImage) || solid(k.backgroundColor)); });
+    }
+    // A fixed part that something else covers is not seen on the page, so it is not copied: SOMA Rooms'
+    // feedback tab sits under the call's bottom bar, and the copy drew it over the Mute button (round 2).
+    // Only fixed parts are tested, and only when the middle and all four corners are covered.
+    function underneath(el, r) {
+      if (getComputedStyle(el).pointerEvents === 'none' || !onScreen(r) || r.width * r.height > 0.25 * innerWidth * innerHeight) return false;
+      const root = el.getRootNode && el.getRootNode().elementFromPoint ? el.getRootNode() : document;
+      const pts = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]];
+      return pts.every(([fx, fy]) => {
+        const x = r.left + r.width * fx, y = r.top + r.height * fy;
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+        // Every layer at that point, top first, down to the part: hit testing also stops at see-through
+        // boxes (a full-screen host with nothing drawn there), so only a layer that paints counts as a cover.
+        for (let hit of root.elementsFromPoint(x, y)) {
+          if (hit === el || el.contains(hit) || hit.contains(el)) return false;
+          if (paints(hit) || hit.shadowRoot && hit.shadowRoot.elementsFromPoint(x, y).some((d) => d.getRootNode() === hit.shadowRoot && paints(d))) return true;
+        }
+        return false;
+      });
+    }
+    function paints(n) {
+      const k = getComputedStyle(n);
+      if (parseFloat(k.opacity) < 0.5 || k.visibility === 'hidden') return false;
+      return /^(IMG|VIDEO|CANVAS|svg)$/.test(n.tagName) || k.backgroundImage !== 'none' || Boolean(solid(k.backgroundColor)) && !/,\s*0?\.[0-4]\d*\)$/.test(k.backgroundColor);
     }
     function runsInline(n) {
       if (n.tagName === 'BR') return true;
@@ -232,14 +267,42 @@
         return { nodes, text: clean(nodes.map((n) => (n.nodeType === 3 ? n.textContent : n.innerText)).join('')) };
       }).filter((x) => x.nodes.length && x.text);
     }
+    // Words in one run can wear different looks ("a rehearsal" bold white, "· Rehearsal Studio" muted) or sit
+    // on lines a <br> breaks. Each look and each line is a part of its own, placed by its own range, so the
+    // copy keeps the bold, the grey and the line breaks (SOMA Rooms Make and Settings panels, round 2).
+    const lookOf = (c) => [c.color, c.fontWeight, c.fontSize, c.fontStyle, c.fontFamily].join('|');
+    function pieces(nodes, cs) {
+      const out = []; let cur = null;
+      for (const n of nodes) {
+        if (n.nodeType === 1 && n.tagName === 'BR') { cur = null; continue; }
+        if (n.nodeType === 3 && !clean(n.textContent)) { if (cur) cur.nodes.push(n); continue; }
+        const c = n.nodeType === 1 ? getComputedStyle(n) : cs, k = lookOf(c);
+        if (!cur || cur.key !== k) out.push(cur = { key: k, cs: c, nodes: [] });
+        cur.nodes.push(n);
+      }
+      for (const x of out) {
+        while (x.nodes.length && x.nodes[x.nodes.length - 1].nodeType === 3 && !clean(x.nodes[x.nodes.length - 1].textContent)) x.nodes.pop();
+        x.text = clean(x.nodes.map((n) => (n.nodeType === 3 ? n.textContent : n.innerText)).join(''));
+      }
+      const kept = out.filter((x) => x.nodes.length && x.text);
+      // A piece that wraps onto several lines would be boxed by all of them and wrap differently in the
+      // copy, so a paragraph with a bold word inside it stays one part.
+      const wraps = kept.some((x) => { const g = document.createRange(); g.setStartBefore(x.nodes[0]); g.setEndAfter(x.nodes[x.nodes.length - 1]); const tops = [...g.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top)); return tops.some((t) => Math.abs(t - tops[0]) > 3); });
+      return wraps ? null : kept;
+    }
+    function emitText(el, cs, nodes, text) {
+      const range = document.createRange();
+      range.setStartBefore(nodes[0]); range.setEndAfter(nodes[nodes.length - 1]);
+      const rr = range.getBoundingClientRect();
+      if (rr.width && rr.height) emit(el, 'text', rr, oneLine(cs, font(cs, { text }), el), text.split(' ').slice(0, 3).join(' '));
+    }
     function emitRuns(el, cs, runs) {
       const used = new Set();
-      for (const { nodes, text } of runs) {
-        const range = document.createRange();
-        range.setStartBefore(nodes[0]); range.setEndAfter(nodes[nodes.length - 1]);
-        const rr = range.getBoundingClientRect();
+      for (const { nodes } of runs) {
         for (const n of nodes) if (n.nodeType === 1) used.add(n);
-        if (rr.width && rr.height) emit(el, 'text', rr, oneLine(cs, font(cs, { text }), el), text.split(' ').slice(0, 3).join(' '));
+        const ps = pieces(nodes, cs);
+        if (ps) for (const x of ps) emitText(el, x.cs, x.nodes, x.text);
+        else emitText(el, cs, nodes, clean(nodes.map((n) => (n.nodeType === 3 ? n.textContent : n.innerText)).join('')));
       }
       return used;
     }
@@ -282,6 +345,7 @@
       if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'].includes(el.tagName)) return;
       const r = el.getBoundingClientRect();
       if (hidden(el, cs, r)) return;
+      if (cs.position === 'fixed' && underneath(el, r)) return;
       const role = roleOf(el);
       if (role === 'skip') return;
       const shown = onScreen(r);
@@ -370,6 +434,8 @@
       // Words flow as one run only when every child is laid out inline. A span made a block or a flex box
       // ("31" over "issues", a title over its date) is a part of its own, and so is a badge with a fill.
       const inlineOnly = kids.every(n => n.nodeType !== 1 || (INLINE.has(n.tagName) && !n.querySelector('button,a,input,select,textarea,img,svg') && runsInline(n)));
+      const looks = shown && inlineOnly && pieces(kids, cs) || [];
+      if (looks.length > 1) { for (const x of looks) emitText(el, x.cs, x.nodes, x.text); return; }
       if (shown && inlineOnly && clean(el.innerText)) {
         const range = document.createRange();
         range.selectNodeContents(el);
