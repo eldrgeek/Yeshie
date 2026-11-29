@@ -36,7 +36,7 @@
       const t = el.tagName, r = el.getAttribute('role');
       if (t === 'BUTTON' || t === 'SUMMARY' || ['button', 'tab', 'menuitem', 'menuitemradio', 'option', 'treeitem', 'link'].includes(r) && t !== 'A') return 'button';
       if (r === 'switch' || r === 'checkbox' || r === 'radio' || r === 'menuitemcheckbox') return 'check';
-      if (r === 'combobox' || r === 'listbox') return 'select';
+      if ((r === 'combobox' || r === 'listbox') && t !== 'INPUT' && t !== 'TEXTAREA') return 'select'; // a typing box that suggests is still a typing box
       if (r === 'textbox' || r === 'searchbox' || el.isContentEditable && (el.parentElement && !el.parentElement.isContentEditable)) return 'input';
       if (t === 'A' && el.hasAttribute('href')) return 'link';
       if (t === 'SELECT') return 'select';
@@ -144,9 +144,10 @@
     const pageFont = getComputedStyle(document.body).fontFamily;
     // Words kept on one line (white-space: nowrap) or cut with "…" stay that way in the copy: yeshid's
     // workflow rows ran their two lines together without it (2026-11-29).
-    function oneLine(cs, p) {
+    function oneLine(cs, p, el) {
       if (/nowrap|pre/.test(cs.whiteSpace) || cs.textWrapMode === 'nowrap') p.nowrap = true;
-      if (cs.textOverflow === 'ellipsis') p.ellipsis = true;
+      // Only words the page really cut: one that fits keeps its whole text in the copy too.
+      if (cs.textOverflow === 'ellipsis' && (!el || el.scrollWidth > el.clientWidth + 1)) p.ellipsis = true;
       return p;
     }
     // Words meant only for screen readers ("Expand nav", sr-only): a 1px box that clips them.
@@ -277,7 +278,7 @@
         const range = document.createRange();
         range.selectNodeContents(el);
         const tr = range.getBoundingClientRect();
-        const p = oneLine(cs, font(cs, { text: clean(el.innerText) }));
+        const p = oneLine(cs, font(cs, { text: clean(el.innerText) }), el);
         // Words cut with "…" overflow their box; the box is what shows.
         emit(el, 'text', p.ellipsis || !tr.width ? r : tr, p, clean(el.innerText).split(' ').slice(0, 3).join(' '));
         return;
@@ -287,7 +288,7 @@
         const texts = kids.filter(n => n.nodeType === 3 && clean(n.textContent));
         range.setStartBefore(texts[0]);
         range.setEndAfter(texts[texts.length - 1]);
-        emit(el, 'text', range.getBoundingClientRect(), oneLine(cs, font(cs, { text: ownText })), ownText.split(' ').slice(0, 3).join(' '));
+        emit(el, 'text', range.getBoundingClientRect(), oneLine(cs, font(cs, { text: ownText }), el), ownText.split(' ').slice(0, 3).join(' '));
       }
       walkKids(el, cs, r);
     }
