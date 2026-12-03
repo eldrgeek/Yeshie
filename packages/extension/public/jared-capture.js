@@ -152,6 +152,22 @@
         return c.toDataURL('image/jpeg', 0.8); // throws on a cross-origin (tainted) frame: no picture then
       } catch { return ''; }
     }
+    // One url() background, as a picture the copy can keep. A blob: address dies with the page, so it is
+    // drawn from the loaded <img> beside it (React Native web keeps one) into a data: picture.
+    function backgroundPicture(el, cs) {
+      const m = /^url\(["']?(.*?)["']?\)$/.exec((cs.backgroundImage || '').trim());
+      if (!m || !m[1]) return '';
+      const url = m[1];
+      if (!/^blob:/.test(url)) return url;
+      try {
+        const img = [...(el.parentElement || el).querySelectorAll('img')].find((i) => (i.currentSrc || i.src) === url && i.complete && i.naturalWidth);
+        if (!img) return '';
+        const c = document.createElement('canvas'), z = Math.min(1, 640 / img.naturalWidth);
+        c.width = Math.max(1, Math.round(img.naturalWidth * z)); c.height = Math.max(1, Math.round(img.naturalHeight * z));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.85);
+      } catch { return ''; }
+    }
     // A control with a filled part inside it (a theme swatch, a count in a pill) is copied as a box with its
     // parts, or the fill is lost: SOMA Rooms' Settings swatches came out as empty cards (2026-11-29).
     function paintsInside(el) {
@@ -161,12 +177,24 @@
     // feedback tab sits under the call's bottom bar, and the copy drew it over the Mute button (round 2).
     // Only fixed parts are tested, and only when the middle and all four corners are covered.
     function underneath(el, r) {
-      if (getComputedStyle(el).pointerEvents === 'none' || !onScreen(r) || r.width * r.height > 0.25 * innerWidth * innerHeight) return false;
+      if (!onScreen(r) || r.width * r.height > 0.25 * innerWidth * innerHeight) return false;
+      // Hit testing skips a part that takes no pointer (React Native web sets pointer-events: none on the
+      // screens under the top one), so for the test it takes the pointer, and the layers above it show.
+      if (getComputedStyle(el).pointerEvents === 'none') {
+        const was = el.style.getPropertyValue('pointer-events'), pri = el.style.getPropertyPriority('pointer-events');
+        el.style.setProperty('pointer-events', 'auto', 'important');
+        try { return covered(el, r); } finally { if (was) el.style.setProperty('pointer-events', was, pri); else el.style.removeProperty('pointer-events'); }
+      }
+      return covered(el, r);
+    }
+    function covered(el, r) {
       const root = el.getRootNode && el.getRootNode().elementFromPoint ? el.getRootNode() : document;
-      const pts = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]];
-      return pts.every(([fx, fy]) => {
-        const x = r.left + r.width * fx, y = r.top + r.height * fy;
-        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+      // Points past the window's edge cannot be tested; the ones inside it decide (Seesay's credits line
+      // sat half below the fold under Meet V'Howard and was still copied).
+      const pts = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]]
+        .map(([fx, fy]) => [r.left + r.width * fx, r.top + r.height * fy])
+        .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
+      return pts.length > 0 && pts.every(([x, y]) => {
         // Every layer at that point, top first, down to the part: hit testing also stops at see-through
         // boxes (a full-screen host with nothing drawn there), so only a layer that paints counts as a cover.
         for (let hit of root.elementsFromPoint(x, y)) {
@@ -203,6 +231,7 @@
       const drawn = sides.filter((x) => x && x.c);
       if (drawn.length) {
         p.border = drawn[0].c;
+        if (/^(dashed|dotted)$/.test(cs.borderTopStyle)) p.dash = cs.borderTopStyle; // Seesay's "video is coming" box
         if (drawn.length < 4 || drawn.some((x) => x.w !== 1)) p.borderW = sides.map((x) => (x && x.c ? `${x.w}px` : '0')).join(' ');
       }
       const radius = parseFloat(cs.borderTopLeftRadius) || 0;
@@ -215,7 +244,9 @@
     // Words kept on one line (white-space: nowrap) or cut with "…" stay that way in the copy: yeshid's
     // workflow rows ran their two lines together without it (2026-11-29).
     function oneLine(cs, p, el) {
-      if (/nowrap|pre/.test(cs.whiteSpace) || cs.textWrapMode === 'nowrap') p.nowrap = true;
+      // pre-wrap and pre-line wrap (React Native web sets pre-wrap on every Text: V'Howard's paragraphs ran
+      // off the panel on one line); only nowrap and pre keep a line whole.
+      if (/^(nowrap|pre)$/.test(cs.whiteSpace) || cs.textWrapMode === 'nowrap') p.nowrap = true;
       // Only words the page really cut: one that fits keeps its whole text in the copy too.
       if (cs.textOverflow === 'ellipsis' && (!el || el.scrollWidth > el.clientWidth + 1)) p.ellipsis = true;
       return p;
@@ -231,8 +262,13 @@
       if (cs.fontFamily !== pageFont) p.font = cs.fontFamily;
       // Half pixels count: SOMA Rooms' small text is 12.5px, and 13 ran its footer into its links (2026-11-29).
       p.size = Math.round(parseFloat(cs.fontSize) * 10) / 10;
-      const wt = parseInt(cs.fontWeight, 10);
+      let wt = parseInt(cs.fontWeight, 10);
+      // Expo apps (Seesay) load Google fonts under names like "Lexend_700Bold" that only that page knows; the
+      // copy fell back to a serif. Copy the real family and weight, so Jared can load the same font.
+      const expo = /^["']?([A-Z][A-Za-z]+)_(\d{3})[A-Za-z]*["']?(,|$)/.exec(cs.fontFamily);
+      if (expo) { p.font = `"${expo[1].replace(/([a-z])([A-Z])/g, '$1 $2')}", system-ui, sans-serif`; wt = parseInt(expo[2], 10); }
       if (wt && wt !== 400) p.weight = wt;
+      if (cs.fontStyle === 'italic') p.italic = true;
       if (cs.textAlign === 'center' || cs.textAlign === 'right') p.align = cs.textAlign;
       // The page's own line spacing and letter spacing, so stacked lines sit as they do there.
       const lh = parseFloat(cs.lineHeight); if (lh) p.lh = Math.round(lh * 10) / 10;
@@ -307,6 +343,23 @@
       }
       return used;
     }
+    function turnOf(el) {
+      let m = new DOMMatrix();
+      for (let n = el; n && n.nodeType === 1 && n !== document.body; n = n.parentElement) {
+        const t = getComputedStyle(n).transform;
+        if (t && t !== 'none') { try { const k = new DOMMatrix(t); m = new DOMMatrix([k.a, k.b, k.c, k.d, 0, 0]).multiply(m); } catch { return ''; } }
+      }
+      const v = [m.a, m.b, m.c, m.d].map((x) => Math.round(x * 100) / 100);
+      if (!v.every((x) => x === 0 || Math.abs(x) === 1) || v.join() === '1,0,0,1') return '';
+      return `matrix(${v.join(', ')}, 0, 0)`;
+    }
+    const fades = new Map();
+    function fade(el) {
+      if (!el || el.nodeType !== 1 || el === document.body) return 1;
+      if (fades.has(el)) return fades.get(el);
+      const o = (parseFloat(getComputedStyle(el).opacity) || 0) * fade(el.parentElement || (el.getRootNode() && el.getRootNode().host));
+      fades.set(el, o); return o;
+    }
     function emit(el, role, r, props, label) {
       if (nodes.length >= max) return;
       if (clip) {
@@ -319,6 +372,12 @@
       }
       // A picture or icon cut round by the box around it (an avatar in a circle) keeps that roundness.
       if ((role === 'image' || role === 'icon') && clip && clip.radius && !props.radius && clip.box && Math.abs(clip.box.width - r.width) <= 3 && Math.abs(clip.box.height - r.height) <= 3) props = { ...props, radius: Math.round(clip.radius) };
+      // A mirrored or quarter-turned icon or picture keeps its turn: Seesay draws "next" as its back chevron
+      // inside a View with scaleX(-1), and the copy pointed both arrows back (2026-11-30). Any other angle
+      // already shows in the box's size, so only flips and quarter turns are copied.
+      if ((role === 'icon' || role === 'image') && props.turn == null) { const t = turnOf(el); if (t) props = { ...props, turn: t }; }
+      // A dimmed part (Seesay's pick screen fades the two modes it does not offer) stays dimmed in the copy.
+      if (props.opacity == null) { const o = fade(el); if (o < 0.95) props = { ...props, opacity: Math.round(o * 100) / 100 }; }
       const b = box(r);
       const node = { id: uid(label || `${role}`), type: 'shape', props: { role, ...b, ...props } };
       nodes.push(node);
@@ -335,6 +394,7 @@
     function walkOne(el) {
       if (nodes.length >= max || el.nodeType !== 1) return;
       if (opts.skip && el.matches && el.matches(opts.skip)) return;
+      if (el.id === 'jared-cursor') return; // Puppet's mirrored cursor (jaredPoint below) is not part of the page
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') return;
       // A checkbox drawn by an icon beside a see-through input (Vuetify, yeshid People rows): copy it as a
@@ -352,7 +412,11 @@
       if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'].includes(el.tagName)) return;
       const r = el.getBoundingClientRect();
       if (hidden(el, cs, r)) return;
-      if (cs.position === 'fixed' && underneath(el, r)) return;
+      // Anything another painted layer covers is not seen, so it is not copied. React Native web keeps every
+      // screen in a stack mounted, one over another: Seesay's camera and home stayed under Meet V'Howard
+      // and Saved photos and showed through the copy (Mike, 2026-11-30). Fixed parts were tested before;
+      // now every part is, with the same rule (middle and all four corners covered by a layer that paints).
+      if (underneath(el, r)) return;
       const role = roleOf(el);
       if (role === 'skip') return;
       const shown = onScreen(r);
@@ -373,13 +437,25 @@
         return;
       }
       if (role && shown) {
-        const p = font(cs, look(cs));
+        // The words' own look: a React Native button wraps them in a Text with its colour and weight
+        // (Seesay's selected pill is bold, the others grey), which the button itself does not carry.
+        let wordsEl = el;
+        if (role === 'button' || role === 'link') while (wordsEl.children.length === 1 && clean(wordsEl.children[0].innerText) === clean(wordsEl.innerText) && clean(wordsEl.innerText)) wordsEl = wordsEl.children[0];
+        const p = font(wordsEl === el ? cs : getComputedStyle(wordsEl), look(cs));
         if ((role === 'link' || role === 'button') && /underline/.test(cs.textDecorationLine || '')) p.underline = true;
         if (role === 'link' || role === 'button') {
           // Where the words sit in the control, as the page lays them out (a flex button's justify-content).
           const flex = /flex/.test(cs.display), j = flex ? cs.justifyContent : cs.textAlign;
           p.justify = /center/.test(j) ? 'center' : /end|right/.test(j) ? 'end' : 'start';
           if (!flex && el.tagName === 'BUTTON' && /^(start|-webkit-auto)?$/.test(cs.textAlign)) p.justify = 'center';
+          // Measured beats guessed: React Native web centres a button's words with align-items in a flex
+          // column, and Seesay's segmented pills ("Open | Done | All") came over with their words at the left.
+          const words = document.createRange(); words.selectNodeContents(el);
+          const wr = words.getBoundingClientRect();
+          if (wr.width > 0 && wr.width < r.width - 8) {
+            const left = wr.left - r.left, right = r.right - wr.right;
+            p.justify = Math.abs(left - right) <= Math.max(3, 0.08 * r.width) ? 'center' : left > right ? 'end' : 'start';
+          }
           if (r.height >= (parseFloat(cs.fontSize) || 14) * 2.2 && !/nowrap/.test(cs.whiteSpace)) p.wrap = true;
         }
         if (role === 'button' || role === 'link') {
@@ -409,7 +485,7 @@
             p.border = p.checked ? accent : dark ? 'rgb(133, 133, 133)' : 'rgb(118, 118, 118)';
             p.color = dark ? 'rgb(27, 27, 27)' : 'rgb(255, 255, 255)';
             p.radius = el.type === 'radio' ? Math.round(r.width / 2) : 2;
-          }
+          } else if (el.tagName === 'INPUT' && !p.bg && !p.border) p.bare = true; // draws nothing itself: React Native web's Switch lays an unstyled input over the track and knob it draws
         }
         if (role === 'image' && el.tagName === 'IMG') { p.src = el.currentSrc || el.src; p.text = clean(el.alt); }
         // A video or canvas keeps the frame it shows now, as a picture (a call tile was an empty black box).
@@ -425,6 +501,12 @@
       if (!role && shown && !el.children.length && !clean(el.textContent)) {
         const src = glyphPicture(el, cs, r);
         if (src) { emit(el, 'image', r, { src, text: '' }, el.getAttribute('aria-label') || 'icon'); return; }
+      }
+      // A picture drawn as a background (React Native web draws every <Image> as a div with
+      // background-image, and hides the real <img> at opacity 0): Seesay's saved photos came out blank.
+      if (shown && !clean(el.textContent) && r.width >= 8 && r.height >= 8) {
+        const src = backgroundPicture(el, cs);
+        if (src) { emit(el, 'image', r, { src, fit: /contain/.test(cs.backgroundSize) ? 'contain' : /cover/.test(cs.backgroundSize) ? 'cover' : 'fill', radius: Math.round(parseFloat(cs.borderTopLeftRadius) || 0) || undefined, text: '' }, el.getAttribute('aria-label') || 'picture'); return; }
       }
       // Small filled shapes count too: a 6px status dot, an 8px progress bar.
       if (shown && el !== document.body && el !== document.documentElement && (r.width >= 20 && r.height >= 12 || r.width >= 3 && r.height >= 3 && solid(cs.backgroundColor))) {
@@ -489,7 +571,11 @@
     return j >= 0 ? window.__jaredEls[j] : null;
   }
   function press(el) {
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    // Scroll only a part that is off screen: a tap does not scroll, and scrolling one already in view left
+    // Seesay's home scrolled past its header after Puppet came back to it (2026-11-30), so it no longer
+    // matched the copy and was learned as a second home.
+    const q = el.getBoundingClientRect(), cx = q.left + q.width / 2, cy = q.top + q.height / 2;
+    if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     const o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
     el.dispatchEvent(new PointerEvent('pointerdown', { ...o, pointerId: 1, isPrimary: true }));
@@ -520,7 +606,17 @@
     if (!want) return null;
     const seen = new Set(), hits = [];
     const sel = 'button, a[href], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=switch], [role=checkbox], input[type=button], input[type=submit], [onclick], [tabindex]';
-    const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== 'hidden'; };
+    // Seen and pressable now: React Native web keeps the screens under the top one mounted (each with its
+    // own Back), so a control a layer covers, or one that takes no pointer, is not the one meant (Mike,
+    // 2026-11-30: Back in Jared did not take the real Seesay back).
+    const visible = (el) => {
+      const r = el.getBoundingClientRect(), k = getComputedStyle(el);
+      if (!(r.width > 2 && r.height > 2) || k.visibility === 'hidden' || k.pointerEvents === 'none') return false;
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return true;
+      const top = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(x, y);
+      return !top || top === el || el.contains(top) || top.contains(el);
+    };
     const consider = (el) => {
       if (seen.has(el) || !visible(el)) return; seen.add(el);
       const label = words(el.getAttribute('aria-label') || el.value || el.innerText || el.textContent);
@@ -544,4 +640,63 @@
   window.jaredActText = actText;
   // How well this page (or frame) matches, without clicking, so the caller can pick one frame to click.
   window.jaredFindText = (text) => { const h = findByText(text); return h ? { score: h.score, len: h.len } : null; };
+
+  // The cursor, mirrored (Mike, 2026-12-03: "Puppet mode should also move the cursor in the puppeted
+  // page, and that will let us see things like hover and click animations and capture them"). Jared sends
+  // page positions as the pointer moves over the copy. This scrolls the spot into view if it is off
+  // screen, draws a cursor there so you can watch it, and gives the spot in the window, where Yeshie moves
+  // the real mouse (a trusted move, so CSS :hover and hover menus answer). Without Yeshie's trusted move,
+  // `fallback` sends the page's own mouse events, which a script's hover handlers hear but CSS does not.
+  let hovered = null;
+  // The last real mouse move, so Yeshie can check that its moves land where it meant (a zoomed tab).
+  addEventListener('mousemove', (e) => { if (e.isTrusted) window.__jaredLastMove = { x: e.clientX, y: e.clientY }; }, true);
+  function cursor() {
+    let c = document.getElementById('jared-cursor');
+    if (!c) {
+      c = document.createElement('div');
+      c.id = 'jared-cursor';
+      c.setAttribute('aria-hidden', 'true');
+      c.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:22px;margin:-3px 0 0 -3px;z-index:2147483647;pointer-events:none;transition:transform 60ms linear;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))';
+      c.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2l14 9-6.2 1.3L14 19l-2.6 1.2-3.2-6.8L3 18z" fill="#ffcc00" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+      (document.body || document.documentElement).append(c);
+    }
+    return c;
+  }
+  function point(x, y, { press = false, fallback = false } = {}) {
+    let vx = x - scrollX, vy = y - scrollY;
+    if (vx < 0 || vy < 0 || vx >= innerWidth || vy >= innerHeight) {
+      scrollTo(Math.max(0, x - innerWidth / 2), Math.max(0, y - innerHeight / 2));
+      vx = x - scrollX; vy = y - scrollY;
+    }
+    const c = cursor();
+    c.style.transform = `translate(${Math.round(vx)}px, ${Math.round(vy)}px)${press ? ' scale(0.8)' : ''}`;
+    if (press) setTimeout(() => { c.style.transform = `translate(${Math.round(vx)}px, ${Math.round(vy)}px)`; }, 180);
+    const el = document.elementFromPoint(vx, vy);
+    if (fallback && el) {
+      const o = { bubbles: true, cancelable: true, composed: true, clientX: vx, clientY: vy, view: window };
+      if (el !== hovered) {
+        if (hovered && hovered.isConnected) { hovered.dispatchEvent(new PointerEvent('pointerout', { ...o, relatedTarget: el })); hovered.dispatchEvent(new MouseEvent('mouseout', { ...o, relatedTarget: el })); for (let n = hovered; n && !n.contains(el); n = n.parentElement) { n.dispatchEvent(new PointerEvent('pointerleave', { ...o, bubbles: false })); n.dispatchEvent(new MouseEvent('mouseleave', { ...o, bubbles: false })); } }
+        el.dispatchEvent(new PointerEvent('pointerover', { ...o, relatedTarget: hovered })); el.dispatchEvent(new MouseEvent('mouseover', { ...o, relatedTarget: hovered }));
+        for (let n = el; n && !(hovered && n.contains(hovered)); n = n.parentElement) { n.dispatchEvent(new PointerEvent('pointerenter', { ...o, bubbles: false })); n.dispatchEvent(new MouseEvent('mouseenter', { ...o, bubbles: false })); }
+      }
+      el.dispatchEvent(new PointerEvent('pointermove', o)); el.dispatchEvent(new MouseEvent('mousemove', o));
+    }
+    hovered = el;
+    return { ok: true, vx: Math.round(vx * 10) / 10, vy: Math.round(vy * 10) / 10, over: el ? (el.getAttribute('aria-label') || el.innerText || el.tagName).trim().slice(0, 40) : '' };
+  }
+  window.jaredPoint = point;
+  // Where a copied part is now, in the window, after scrolling it into view if it was off screen: Yeshie
+  // presses there with the real mouse, so the page plays its own press and click animations.
+  window.jaredLocate = (key) => {
+    const el = find(key);
+    if (!el) return { ok: false, why: 'That part is not on the real page now.' };
+    const q = el.getBoundingClientRect();
+    if (q.left + q.width / 2 < 0 || q.top + q.height / 2 < 0 || q.left + q.width / 2 >= innerWidth || q.top + q.height / 2 >= innerHeight) el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect(), vx = r.left + r.width / 2, vy = r.top + r.height / 2;
+    const c = cursor();
+    c.style.transform = `translate(${Math.round(vx)}px, ${Math.round(vy)}px) scale(0.8)`;
+    setTimeout(() => { c.style.transform = `translate(${Math.round(vx)}px, ${Math.round(vy)}px)`; }, 180);
+    return { ok: true, vx, vy, url: location.href };
+  };
+  window.jaredSettle = async () => { await settle(); return { ok: true, url: location.href }; };
 })();
