@@ -1,0 +1,21 @@
+{
+  "title": "Merge soma-rooms #14",
+  "url": "https://github.com/eldrgeek/soma-rooms/pull/14",
+  "closeOnDone": true,
+  "steps": [
+    {
+      "instruction": "This PR is auto-merge for SOMA Rooms. CI is green. Scroll to the bottom if needed and click the merge button.",
+      "target": "button:has-text(\"Squash and merge\"), button:has-text(\"Merge pull request\"), button:has-text(\"Rebase and merge\")",
+      "doneWhen": {
+        "selectorAppears": "button:has-text(\"Confirm squash and merge\"), button:has-text(\"Confirm merge\"), button:has-text(\"Confirm rebase and merge\")"
+      }
+    },
+    {
+      "instruction": "Click the confirm button.",
+      "target": "button:has-text(\"Confirm squash and merge\"), button:has-text(\"Confirm merge\"), button:has-text(\"Confirm rebase and merge\")",
+      "doneWhen": {
+        "textAppears": "successfully merged"
+      }
+    }
+  ]
+}

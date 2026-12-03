@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "task": "create-capped-card",
+    "description": "Open a new tab on the Privacy.com dashboard, open New Card, fill the card name, choose Merchant-Locked and set a monthly limit, then STOP before Create. The Create click is Mike's, through guides/create-card-click.guide.json. Never reads card numbers. Policy: _estate/DELEGATION.md (spending).",
+    "selfImproving": true,
+    "runCount": 0,
+    "lastSuccess": null,
+    "needs_live_verification": true,
+    "selectorNotes": "UNVERIFIED. 2026-11-14 probe: the signed-in dashboard shows the texts 'Create a Card' and 'New Card'; click_text 'New Card' returned error from a recipe run (likely the active tab was not Privacy). Always open_tab so the recipe never acts on whatever tab Mike is using.",
+    "params": {
+      "card_name": { "required": true, "example": "Anthropic API" },
+      "monthly_limit": { "required": true, "example": "20" }
+    }
+  },
+  "params": { "card_name": "REQUIRED", "monthly_limit": "20" },
+  "chain": [
+    { "stepId": "s1", "action": "open_tab", "url": "https://app.privacy.com/home" },
+    { "stepId": "s2", "action": "activate_tab", "timeout": 5000 },
+    { "stepId": "s3", "action": "wait_for", "selector": "main, #app", "timeout": 15000 },
+    { "stepId": "s4", "action": "click_text", "text": "New Card" },
+    { "stepId": "s5", "action": "wait_for", "selector": "input", "timeout": 8000 },
+    { "stepId": "s6", "action": "perceive", "store_as": "form", "note": "First live run: record the real selectors for name, type and limit here, then replace s7-s9 targets." },
+    { "stepId": "s7", "action": "type", "selector": "input[name*='name' i], input[placeholder*='name' i]", "text": "{{card_name}}" },
+    { "stepId": "s8", "action": "click_text", "text": "Merchant", "optional": true },
+    { "stepId": "s9", "action": "type", "selector": "input[name*='limit' i], input[placeholder*='limit' i], input[inputmode='decimal']", "text": "{{monthly_limit}}" },
+    { "stepId": "s10", "action": "click_text", "text": "Monthly", "optional": true },
+    { "stepId": "s11", "action": "perceive", "store_as": "ready", "note": "STOP here. Mike clicks Create via the guide." }
+  ]
+}

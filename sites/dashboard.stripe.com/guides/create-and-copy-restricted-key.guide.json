@@ -1,0 +1,11 @@
+{
+  "title": "Front Row Stripe key: Create and Copy",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "The form is filled: name Front Row ticket sales, Checkout Sessions Write, Webhook Endpoints Write, Events Read, everything else None. Check it if you like, then click Create key. If Stripe asks you to confirm with a code or passkey, do that.",
+      "target": "[data-testid='submit-button'], button:has-text(\"Create key\")",
+      "doneWhen": { "textAppears": "rk_live_" } },
+    { "instruction": "Click the copy button next to the new key (the value that starts with rk_live_). I store it in the Keychain from the clipboard and then clear the clipboard. You paste nothing.",
+      "target": "button[aria-label*=\"opy\"], button:has-text(\"Copy\")" }
+  ]
+}

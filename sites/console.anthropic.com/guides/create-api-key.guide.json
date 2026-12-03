@@ -1,0 +1,19 @@
+{
+  "title": "Anthropic key for SOMA Rooms",
+  "url": "https://console.anthropic.com/settings/keys",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "Sign in to the Claude Console as mw@mike-wolf.com if it asks. The API keys page opens next.",
+      "target": "",
+      "doneWhen": { "urlIncludes": "settings/keys" } },
+    { "instruction": "Click Create Key.",
+      "target": "button:has-text(\"Create Key\"), button:has-text(\"Create key\")",
+      "doneWhen": { "selectorAppears": "[role=dialog] input" } },
+    { "instruction": "Name it soma-rooms, then click Add (or Create) in the dialog.",
+      "target": "[role=dialog] input",
+      "doneWhen": { "textAppears": "sk-ant-" } },
+    { "instruction": "Click Copy Key so the new key is on your clipboard, then close the dialog. Claude puts it on the server for you right after.",
+      "target": "button:has-text(\"Copy\")",
+      "doneWhen": { "selectorGone": "button:has-text(\"Copy\")" } }
+  ]
+}
