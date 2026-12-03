@@ -149,6 +149,87 @@ async function act(tabId: number, key: string, prefix: string) {
   return { ok: true, moved: after !== before, capture: await capture(tabId, prefix) };
 }
 
+// The mirrored cursor (Mike, 2026-12-03: "Puppet mode should also move the cursor in the puppeted page,
+// and that will let us see things like hover and click animations and capture them"). Jared sends page
+// positions; the page (jaredPoint in jared-capture.js) scrolls the spot into view, draws a cursor there and
+// gives the spot in the window; here the real mouse moves there through chrome.debugger, so the page gets
+// trusted events and CSS :hover, hover menus, press and click animations all play. Only tabs granted to
+// that Jared tab, and only while it is in Puppet: Jared sends "release" when it leaves, which detaches.
+// Chrome shows its "being debugged" bar while attached. If attaching fails, the page's own mouse events
+// stand in, which script hover handlers hear but CSS does not.
+const attached = new Set<number>();
+const scale = new Map<number, number>(); // tab -> factor from page pixels to the debugger's (a zoomed tab)
+chrome.tabs.onRemoved.addListener((id) => { attached.delete(id); scale.delete(id); });
+chrome.debugger?.onDetach?.addListener((src) => { if (src.tabId) attached.delete(src.tabId); });
+async function attach(tabId: number) {
+  if (attached.has(tabId)) return;
+  try { await chrome.debugger.attach({ tabId }, '1.3'); }
+  catch (e: any) { if (!/already attached/i.test(String(e?.message || e))) throw e; }
+  attached.add(tabId);
+}
+const mouse = (tabId: number, type: string, x: number, y: number) => chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+  type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1
+});
+const inPage = async (tabId: number, func: (...a: any[]) => any, args: any[] = []) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func, args }))[0]?.result;
+
+// Move the real mouse to (vx, vy) in the window. The first move on a tab checks where it landed and keeps
+// the factor, because a zoomed tab (Jared zooms a copied page out to draw it wide) can count differently.
+export async function moveTo(tabId: number, vx: number, vy: number) {
+  await attach(tabId);
+  let f = scale.get(tabId);
+  await mouse(tabId, 'mouseMoved', vx * (f ?? 1), vy * (f ?? 1));
+  if (f === undefined) {
+    const got = await inPage(tabId, () => (window as any).__jaredLastMove || null).catch(() => null);
+    f = got && got.x > 4 && Math.abs(got.x - vx) > 2 ? vx / got.x : 1;
+    if (!Number.isFinite(f) || f < 0.25 || f > 4) f = 1;
+    scale.set(tabId, f);
+    if (f !== 1) await mouse(tabId, 'mouseMoved', vx * f, vy * f);
+  }
+  return f;
+}
+
+async function pointer(tabId: number, x: number, y: number) {
+  await inject(tabId);
+  const spot = await inPage(tabId, (px: number, py: number) => (window as any).jaredPoint(px, py), [x, y]);
+  if (!spot?.ok) return spot || { ok: false, why: 'The real page did not answer.' };
+  try { await moveTo(tabId, spot.vx, spot.vy); return { ...spot, trusted: true }; }
+  catch (e: any) {
+    const fb = await inPage(tabId, (px: number, py: number) => (window as any).jaredPoint(px, py, { fallback: true }), [x, y]);
+    return { ...fb, trusted: false, why: `Yeshie could not move the real mouse (${e?.message || e}), so the page's own events stand in.` };
+  }
+}
+
+// A click with the real mouse on a copied part: move there, press, release, then wait for the page to
+// settle (or load) and copy it again, as act() does. Falls back to act()'s scripted press.
+async function actTrusted(tabId: number, key: string, prefix: string) {
+  await inject(tabId);
+  const before = (await chrome.tabs.get(tabId)).url;
+  const at = await inPage(tabId, (k: string) => (window as any).jaredLocate(k), [key]);
+  if (!at?.ok) return at || { ok: false, why: 'That part is not on the real page now.' };
+  try {
+    const f = await moveTo(tabId, at.vx, at.vy);
+    await mouse(tabId, 'mousePressed', at.vx * f, at.vy * f);
+    await new Promise((r) => setTimeout(r, 90));
+    await mouse(tabId, 'mouseReleased', at.vx * f, at.vy * f);
+  } catch { return act(tabId, key, prefix); }
+  await new Promise((r) => setTimeout(r, 150));
+  let settled = false;
+  try { settled = !!(await inPage(tabId, () => (window as any).jaredSettle?.()))?.ok; } catch { /* a new page loaded */ }
+  if (!settled) { await loaded(tabId); await new Promise((r) => setTimeout(r, 500)); }
+  const after = (await chrome.tabs.get(tabId)).url;
+  await inject(tabId);
+  await inPage(tabId, () => scrollTo(0, 0)).catch(() => {});
+  return { ok: true, trusted: true, moved: after !== before, capture: await capture(tabId, prefix) };
+}
+
+async function release(tabId: number) {
+  if (!attached.has(tabId)) return { ok: true };
+  attached.delete(tabId);
+  await chrome.debugger.detach({ tabId }).catch(() => {});
+  await inPage(tabId, () => document.getElementById('jared-cursor')?.remove()).catch(() => {});
+  return { ok: true };
+}
+
 // From Jared's page (through jared-bridge.content.ts).
 export async function handleJared(msg: any, sender: chrome.runtime.MessageSender) {
   const jaredTab = sender.tab?.id;
@@ -169,7 +250,17 @@ export async function handleJared(msg: any, sender: chrome.runtime.MessageSender
     case 'act':
       if (!may(msg.tabId)) return { ok: false, why: 'Pick that tab in Yeshie first.' };
       if (msg.text) return actText(msg.tabId, String(msg.text).slice(0, 200));
+      if (msg.trusted) return actTrusted(msg.tabId, String(msg.key || ''), String(msg.prefix || ''));
       return act(msg.tabId, String(msg.key || ''), String(msg.prefix || ''));
+    case 'pointer': {
+      if (!may(msg.tabId)) return { ok: false, why: 'Pick that tab in Yeshie first.' };
+      const x = Number(msg.x), y = Number(msg.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 100000 || y > 100000) return { ok: false, why: 'Jared sent no place on the page.' };
+      return pointer(msg.tabId, x, y);
+    }
+    case 'release':
+      if (!may(msg.tabId)) return { ok: false, why: 'Pick that tab in Yeshie first.' };
+      return release(msg.tabId);
     case 'arrange':
       return arrange(jaredTab, msg);
     default:
