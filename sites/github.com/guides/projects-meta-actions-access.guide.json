@@ -1,0 +1,21 @@
+{
+  "title": "Let other repos use the auto-merge gate",
+  "url": "https://github.com/eldrgeek/projects-meta/settings/actions",
+  "closeOnDone": true,
+  "steps": [
+    {
+      "instruction": "Scroll down to Access and choose Accessible from repositories owned by the user eldrgeek.",
+      "target": "label:has-text(\"Accessible from repositories owned by the user\"), input[type=\"radio\"][value=\"user\"]",
+      "doneWhen": {
+        "selectorAppears": "input[type=\"radio\"][value=\"user\"]:checked"
+      }
+    },
+    {
+      "instruction": "Click Save in the Access section.",
+      "target": "form:has(input[value=\"user\"]) button:has-text(\"Save\"), form:has-text(\"Accessible from repositories\") button:has-text(\"Save\")",
+      "doneWhen": {
+        "textAppears": "saved"
+      }
+    }
+  ]
+}

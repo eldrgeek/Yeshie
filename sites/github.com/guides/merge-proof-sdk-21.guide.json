@@ -1,0 +1,13 @@
+{
+  "title": "Merge proof-sdk PR #21",
+  "url": "https://github.com/eldrgeek/proof-sdk/pull/21",
+  "closeOnDone": true,
+  "steps": [
+    { "instruction": "Scroll to the bottom of the PR if needed and click Merge pull request. Both checks (unit, browser) are already green.",
+      "target": "button:has-text(\"Merge pull request\")",
+      "doneWhen": { "selectorAppears": "button:has-text(\"Confirm merge\")" } },
+    { "instruction": "Click Confirm merge.",
+      "target": "button:has-text(\"Confirm merge\")",
+      "doneWhen": { "textAppears": "Pull request successfully merged and closed" } }
+  ]
+}

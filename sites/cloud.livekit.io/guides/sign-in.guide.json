@@ -1,0 +1,10 @@
+{
+  "title": "LiveKit Cloud sign-in (for Front Row keys)",
+  "url": "https://cloud.livekit.io/login",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "Sign in to LiveKit Cloud with the account that owns the hootnet project (try Continue with Google as mw@mike-wolf.com). Claude takes it from there: it makes the new key and puts it in Netlify.",
+      "target": "button:has-text(\"Continue with Google\")",
+      "doneWhen": { "selectorGone": "button:has-text(\"Continue with Google\")" } }
+  ]
+}

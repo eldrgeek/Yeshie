@@ -1,0 +1,16 @@
+{
+  "title": "Privacy.com sign-up",
+  "url": "https://app.privacy.com/signup",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "Type your email (mw@mike-wolf.com is a good choice) and press Continue.",
+      "target": "input[name=\"email\"]",
+      "doneWhen": { "selectorGone": "input[name=\"email\"]" } },
+    { "instruction": "Finish sign-up: set a password, enter the code sent to your phone, then your legal name, birth date, address and the last 4 of your SSN (banking law requires it). Pick the free Personal plan if asked.",
+      "target": "",
+      "doneWhen": { "textAppears": "funding" } },
+    { "instruction": "Connect the bank account the cards should draw from. Privacy pulls from it only when a card is charged.",
+      "target": "",
+      "doneWhen": { "textAppears": "new card" } }
+  ]
+}

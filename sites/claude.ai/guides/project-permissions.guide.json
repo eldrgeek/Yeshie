@@ -1,0 +1,16 @@
+{
+  "title": "Front Row Theater project permissions",
+  "url": "https://claude.ai/code/project/chan_01EyDPbGxU4KANQkXmmEBmAN",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "If a box says links open in the desktop app, click Keep in this browser. Then click the three-dot View options button next to the project name at the top.",
+      "target": "main button[aria-label=\"View options\"]",
+      "doneWhen": { "selectorAppears": "[role=menuitem]:has-text(\"Settings\")" } },
+    { "instruction": "Click Settings in the menu.",
+      "target": "[role=menuitem]:has-text(\"Settings\")",
+      "doneWhen": { "selectorAppears": "[role=dialog] button:has-text(\"Environment\")" } },
+    { "instruction": "Click Environment. This page holds the project repositories, the Let Claude use your device switch, the pre-approved folders and worktrees. Change what you want there.",
+      "target": "[role=dialog] button:has-text(\"Environment\")",
+      "doneWhen": { "textAppears": "Pre-approved folders" } }
+  ]
+}

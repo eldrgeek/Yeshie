@@ -1,0 +1,18 @@
+{
+  "title": "Gradium API key",
+  "url": "https://studio.gradium.ai/platform/api-keys",
+  "closeOnDone": false,
+  "steps": [
+    {
+      "instruction": "Click + Create, then name the new key phonon-test2 and confirm. The full key is shown only once, right after you create it.",
+      "target": "button:has-text(\"Create\")",
+      "doneWhen": {
+        "selectorAppears": "button:has-text(\"Copy\"), button[aria-label*=\"opy\"]"
+      }
+    },
+    {
+      "instruction": "Click the copy button beside the long full key. Claude takes it from the clipboard automatically, so do not paste it anywhere.",
+      "target": "button:has-text(\"Copy\"), button[aria-label*=\"opy\"]"
+    }
+  ]
+}

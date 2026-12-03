@@ -1,0 +1,21 @@
+{
+  "title": "Merge projects-meta #24",
+  "url": "https://github.com/eldrgeek/projects-meta/pull/24",
+  "closeOnDone": true,
+  "steps": [
+    {
+      "instruction": "This PR is the auto-merge gate itself. Merge this one first. CI is green. Scroll to the bottom if needed and click the merge button.",
+      "target": "button:has-text(\"Squash and merge\"), button:has-text(\"Merge pull request\"), button:has-text(\"Rebase and merge\")",
+      "doneWhen": {
+        "selectorAppears": "button:has-text(\"Confirm squash and merge\"), button:has-text(\"Confirm merge\"), button:has-text(\"Confirm rebase and merge\")"
+      }
+    },
+    {
+      "instruction": "Click the confirm button.",
+      "target": "button:has-text(\"Confirm squash and merge\"), button:has-text(\"Confirm merge\"), button:has-text(\"Confirm rebase and merge\")",
+      "doneWhen": {
+        "textAppears": "successfully merged"
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@
   "title": "SOMA Auth: Facebook app",
   "url": "https://developers.facebook.com/apps/creation/",
   "closeOnDone": false,
-  "_note": "Meta's create-app wizard: App details, Use cases, Business, Requirements, Overview. Contact email is prefilled by Meta (mw@mike-wolf.com). Later pages were not inspected before the first run; their targets fall back to a centered tooltip.",
+  "_note": "Meta's create-app wizard: App details, Use cases, Business, Requirements, Overview. Contact email is prefilled by Meta (mw@mike-wolf.com). Later pages were not inspected before the first run; their targets fall back to a centered tooltip. Meta offers no skip on the business step when the account has no portfolio; create one first (business-portfolio.guide.json).",
   "prefill": [
     {
       "selector": "input[maxlength=\"30\"]",
@@ -25,7 +25,7 @@
       }
     },
     {
-      "instruction": "Choose I do not want to connect a business portfolio yet (unless you want one), then click Next.",
+      "instruction": "Choose the Minds Aligned LLC business portfolio, then click Next. Do not start Business Verification.",
       "target": "div[role=\"button\"]:has-text(\"Next\"), button:has-text(\"Next\")"
     },
     {

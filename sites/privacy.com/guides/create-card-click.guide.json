@@ -1,0 +1,10 @@
+{
+  "title": "Privacy.com: create the capped card",
+  "url": "https://app.privacy.com/home",
+  "closeOnDone": false,
+  "steps": [
+    { "instruction": "Check the name, Merchant-Locked and the monthly limit, then click Create Card.",
+      "target": "button:has-text(\"Create\")",
+      "doneWhen": { "textAppears": "card created" } }
+  ]
+}

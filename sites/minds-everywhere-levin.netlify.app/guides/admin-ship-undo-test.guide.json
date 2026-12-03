@@ -1,0 +1,18 @@
+{
+  "title": "Minds Everywhere: first admin sign-in, Ship and Undo the test change",
+  "url": "https://minds-everywhere-levin.netlify.app/admin/",
+  "closeOnDone": true,
+  "steps": [
+    { "instruction": "Sign in as mw@mike-wolf.com. If you are already signed in (for example in another tab), this step finishes by itself. Otherwise type your email in the box and click Send me a sign-in link, then open the emailed link in Chrome.",
+      "target": "",
+      "doneWhen": { "selectorAppears": "#main:not([hidden])" } },
+    { "instruction": "Find the request that starts TEST from Claude (status READY) and click Open the preview. It opens the catalog page with one extra footer line: Test change from the build queue. Come back to this tab after looking.",
+      "target": "a:has-text(\"Open the preview\")" },
+    { "instruction": "Click Ship it on that same test request. The builder on your Mac merges it within about five minutes.",
+      "target": "button:has-text(\"Ship it\")",
+      "doneWhen": { "selectorAppears": ".s-ship, .s-live" } },
+    { "instruction": "Wait until the status says LIVE (up to about five minutes; the page refreshes itself), then click Undo to take the test line back out.",
+      "target": "button:has-text(\"Undo\")",
+      "doneWhen": { "selectorAppears": ".s-undo, .s-reverted" } }
+  ]
+}

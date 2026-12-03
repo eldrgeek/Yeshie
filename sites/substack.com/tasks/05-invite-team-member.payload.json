@@ -11,7 +11,8 @@
   "anomalies": [
     "The Invite dialog has one field, input[name='email'] (placeholder email@example.com), and one button, 'Send invite'. Its text: 'You can edit their role and visibility after they accept.'",
     "Sending an invite emails a third party. Run it only after the person or address has been approved.",
-    "Accepting an invite creates or signs into a Substack account for that address. That step is the invitee's (for an AI author's address, a human's), never the recipe's."
+    "Accepting an invite creates or signs into a Substack account for that address. That step is the invitee's (for an AI author's address, a human's), never the recipe's.",
+    "2026-10-22, live on 70yearswtf: after 'Send invite' Substack opened a second dialog, 'Enter the code from your authenticator app' (2FA), and the invite dialog sat on 'Loading'. No invite was sent. The code is Mike's to enter (a fingertip step), so run this recipe with Mike present and read an s11 timeout as this gate first."
   ],
   "params": {
     "publication_subdomain": "aiwtf",
@@ -28,7 +29,7 @@
     { "stepId": "s08", "action": "type", "selector": "input[name='email'][type='email']", "value": "{{email}}" },
     { "stepId": "s09", "action": "assert", "selector": "input[name='email'][type='email']", "value": "{{email}}", "message": "Read-back before Send: the address is not '{{email}}'." },
     { "stepId": "s10", "action": "click_text", "text": "Send invite", "exact": true },
-    { "stepId": "s11", "action": "wait_for", "selector": "input[name='email'][type='email']", "state": { "visible": false }, "timeout": 10000, "note": "The dialog closes once Substack accepts the invite; an error keeps it open and this step times out." },
+    { "stepId": "s11", "action": "wait_for", "selector": "input[name='email'][type='email']", "state": { "visible": false }, "timeout": 10000, "note": "The dialog closes once Substack accepts the invite; an error keeps it open and this step times out. So does Substack's 2FA prompt ('Enter the code from your authenticator app'), which waits for Mike's code." },
     { "stepId": "s12", "action": "navigate", "url": "https://{{publication_subdomain}}.substack.com/publish/settings#team-settings" },
     { "stepId": "s13", "action": "wait_for", "selector": "#team-settings", "text": "{{email}}", "timeout": 20000, "note": "Proof: after a reload, the Team settings list the invited address." }
   ]
