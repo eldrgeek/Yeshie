@@ -8,13 +8,14 @@
  * (sites/dcc.godaddy.com/tasks/02-delete-dns-record.payload.json).
  */
 import { readFileSync, readdirSync, existsSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import { join, relative } from 'path';
 import { RUNTIME_FEATURES } from '../../src/runtime-features.js';
 import { rowScope } from '../../src/row-scope.js';
 
 // Tests run from the repo root (npm test); no __dirname under experimental-vm-modules.
 const ROOT = process.cwd();
-const BACKGROUND = readFileSync(join(ROOT, 'packages/extension/src/entrypoints/background.ts'), 'utf8');
+const BACKGROUND = RUNTIME_SOURCE;
 
 type Step = Record<string, any>;
 

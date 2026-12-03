@@ -1,7 +1,8 @@
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import ts from 'typescript';
 
-const background = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+const background = RUNTIME_SOURCE;
 function harness(action: string, stalled = '', cancelAt = '') {
   const branch = background.split(`      if (a === '${action}') {`)[1];
   const callback = branch.match(/attach: async \(\) => \{([\s\S]*?)\n\s*\},/)![1];
