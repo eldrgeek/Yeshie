@@ -222,6 +222,24 @@ async function actTrusted(tabId: number, key: string, prefix: string) {
   return { ok: true, trusted: true, moved: after !== before, capture: await capture(tabId, prefix) };
 }
 
+// Explore (Mike, 2026-12-04: "a mode called explore where the AI goes to the next level"): Jared clicks
+// through the app on its own, and before each try it brings the page back to the start by loading the
+// address it was copied from, then replays the clicks to the screen it wants. Only an address on the site
+// the tab is already on, so Explore can never send a tab somewhere new.
+async function goto(tabId: number, url: string) {
+  let u: URL | null = null; try { u = new URL(url); } catch {}
+  const now = (await chrome.tabs.get(tabId)).url || '';
+  let here: URL | null = null; try { here = new URL(now); } catch {}
+  if (!u || !here || u.origin !== here.origin) return { ok: false, why: 'Jared can only send the app tab to an address on the same site.' };
+  if (u.href === now || u.href.split('#')[0] === now.split('#')[0] && u.hash === here.hash) await chrome.tabs.reload(tabId);
+  else await chrome.tabs.update(tabId, { url: u.href });
+  await new Promise((r) => setTimeout(r, 300));
+  await loaded(tabId);
+  await keepZoom(tabId);
+  await new Promise((r) => setTimeout(r, 400));
+  return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+}
+
 async function release(tabId: number) {
   if (!attached.has(tabId)) return { ok: true };
   attached.delete(tabId);
@@ -261,6 +279,9 @@ export async function handleJared(msg: any, sender: chrome.runtime.MessageSender
     case 'release':
       if (!may(msg.tabId)) return { ok: false, why: 'Pick that tab in Yeshie first.' };
       return release(msg.tabId);
+    case 'goto':
+      if (!may(msg.tabId)) return { ok: false, why: 'Pick that tab in Yeshie first.' };
+      return goto(msg.tabId, String(msg.url || '').slice(0, 2000));
     case 'arrange':
       return arrange(jaredTab, msg);
     default:
