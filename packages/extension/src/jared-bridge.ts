@@ -231,13 +231,23 @@ async function goto(tabId: number, url: string) {
   const now = (await chrome.tabs.get(tabId)).url || '';
   let here: URL | null = null; try { here = new URL(now); } catch {}
   if (!u || !here || u.origin !== here.origin) return { ok: false, why: 'Jared can only send the app tab to an address on the same site.' };
-  if (u.href === now || u.href.split('#')[0] === now.split('#')[0] && u.hash === here.hash) await chrome.tabs.reload(tabId);
-  else await chrome.tabs.update(tabId, { url: u.href });
+  // Chrome can refuse a navigation it is asked for from outside ("Navigation rejected"), for one while the
+  // page is still settling from the last click (Explore's end-to-end test, 2026-12-04). The page itself can
+  // always go to its own site, so that is the fallback.
+  const same = u.href === now || u.href.split('#')[0] === now.split('#')[0] && u.hash === here.hash;
+  try { if (same) await chrome.tabs.reload(tabId); else await chrome.tabs.update(tabId, { url: u.href }); }
+  catch {
+    await new Promise((r) => setTimeout(r, 400));
+    // The page may be gone mid-call because it is already loading; the address is checked below.
+    await inPage(tabId, (href: string, again: boolean) => { setTimeout(() => { if (again) location.reload(); else location.assign(href); }, 0); }, [u.href, same]).catch(() => {});
+  }
   await new Promise((r) => setTimeout(r, 300));
   await loaded(tabId);
   await keepZoom(tabId);
   await new Promise((r) => setTimeout(r, 400));
-  return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+  const got = (await chrome.tabs.get(tabId)).url || '';
+  if (got.split('#')[0] !== u.href.split('#')[0]) return { ok: false, why: `Yeshie could not take the app back to ${u.href} (it is on ${got}).` };
+  return { ok: true, url: got };
 }
 
 async function release(tabId: number) {
