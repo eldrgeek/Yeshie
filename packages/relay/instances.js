@@ -43,7 +43,13 @@ export function normalizeTarget(target, legacyTabId) {
 }
 
 export function createInstanceRegistry(opts = {}) {
-  const defaultProfile = lc(opts.defaultProfile || process.env.YESHIE_DEFAULT_PROFILE || DEFAULT_PROFILE);
+  const configuredDefault = lc(opts.defaultProfile || process.env.YESHIE_DEFAULT_PROFILE || '');
+  const defaultProfile = configuredDefault || lc(DEFAULT_PROFILE);
+  // Accounts the built-in default and labels name. With no configured default,
+  // a lone instance signed in as anyone else (someone who installed Yeshie on
+  // their own machine) is used for untargeted jobs; a lone estate account that
+  // is not the default is still refused, so Mike's jobs never run as Claude.
+  const builtInAccounts = new Set([lc(DEFAULT_PROFILE), ...Object.keys(DEFAULT_PROFILE_LABELS).map(lc)]);
   let labels = { ...DEFAULT_PROFILE_LABELS };
   try { if (process.env.YESHIE_PROFILE_LABELS) labels = { ...labels, ...JSON.parse(process.env.YESHIE_PROFILE_LABELS) }; } catch { /* keep defaults */ }
   if (opts.profileLabels) labels = { ...labels, ...opts.profileLabels };
@@ -164,7 +170,10 @@ export function createInstanceRegistry(opts = {}) {
       if (all.length === 1 && all[0].legacy && !all[0].profile.email && !all[0].profile.label) {
         return { ok: true, instance: all[0], tabId: null, via: 'legacy_single_instance', legacyFallback: true };
       }
-      return refuse('default_profile_not_connected', `No target was given, and the default profile ${defaultProfile} is not connected. Name a target profile; the relay will not run the job as another account.`);
+      if (!configuredDefault && all.length === 1 && !builtInAccounts.has(lc(all[0].profile.email))) {
+        return { ok: true, instance: all[0], tabId: null, via: 'only_connected_profile' };
+      }
+      return refuse('default_profile_not_connected', `No target was given, and the default profile ${defaultProfile} is not connected. Name a target profile, or set YESHIE_DEFAULT_PROFILE to your Chrome profile's email; the relay will not run the job as another account.`);
     }
 
     if (!hasTabSel) {
