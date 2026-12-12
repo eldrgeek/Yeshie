@@ -9,6 +9,7 @@ import {
   submitDocsFindEvents,
 } from '../../src/cdp-input';
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import { PayloadSchema } from '../../src/schema';
 
 const cases = [
@@ -143,7 +144,7 @@ it('recipe validates and selects by count before inserting and posting', () => {
   }]);
 });
 
-const background = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+const background = RUNTIME_SOURCE;
 it('background drag action sends events in order and releases after a failed move', async () => {
   const sent: any[] = [];
   let fail = false;

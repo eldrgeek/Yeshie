@@ -26,15 +26,18 @@
  * ClipboardEvent path; the editor reads clipboardData the same way in both.
  */
 import { readFileSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import ts from 'typescript';
 import { ContentStabilityTracker, expectedWaitState, quietMsOf, stateWaitMatched, waitStateGraph, wantsStable } from '../../src/wait-for.js';
 import { createSurpriseEvidence } from '../../src/runtime-contract.js';
 
-const BACKGROUND = readFileSync(new URL('../../packages/extension/src/entrypoints/background.ts', import.meta.url), 'utf8');
+const BACKGROUND = RUNTIME_SOURCE;
 
 /** Slice a two-space-indented function out of background.ts (it ends at the first "\n  }\n"). */
 function sliceFn(src: string, header: string): string {
-  const start = src.indexOf(header);
+  // Anchor to a line start: a helper may hold a deeper-indented local copy of another one.
+  const at = src.indexOf('\n' + header);
+  const start = at < 0 ? -1 : at + 1;
   if (start < 0) throw new Error(`not found in background.ts: ${header}`);
   const end = src.indexOf('\n  }\n', start);
   return src.slice(start, end + 4);

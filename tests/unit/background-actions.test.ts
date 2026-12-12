@@ -11,6 +11,7 @@
  * (unsupported-chain.test.ts), so each recipe on KNOWN_GAPS fails at that step.
  */
 import { existsSync, readFileSync, readdirSync } from 'fs';
+import { RUNTIME_SOURCE } from './runtime-source';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 // Import StepExecutor for delay tests
@@ -18,7 +19,7 @@ import { StepExecutor } from '../../src/step-executor';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '../..');
-const BACKGROUND = readFileSync(resolve(ROOT, 'packages/extension/src/entrypoints/background.ts'), 'utf-8');
+const BACKGROUND = RUNTIME_SOURCE;
 
 /** executeStep, from its header to its closing two-space-indented brace. */
 function executeStepSource(src: string): string {

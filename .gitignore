@@ -52,3 +52,8 @@ sites/*/tasks/20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*
 # improve.js after every successful run. Kept out of the tracked payload since
 # 2026-10-21 so a run no longer dirties the main checkout.
 sites/**/*.run-stats.json
+
+# Embeddable SDK build output and e2e screenshots
+packages/sdk/node_modules/
+packages/sdk/dist/
+packages/sdk/test/*.png
