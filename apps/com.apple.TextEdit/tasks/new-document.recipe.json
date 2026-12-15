@@ -1,0 +1,12 @@
+{
+  "title": "New TextEdit document with text",
+  "aliases": ["write this in TextEdit", "new text document", "scratch note in TextEdit"],
+  "app": "com.apple.TextEdit",
+  "params": {"text": "what to type into the new document"},
+  "steps": [
+    {"do": "menu", "path": ["File", "New"], "until": {"elementAppears": {"role": "AXTextArea"}}, "timeoutS": 5},
+    {"do": "type", "text": "{{text}}"}
+  ],
+  "doneWhen": {"textAppears": "{{text}}"},
+  "_meta": {"status": "reviewed", "source": "hand-written smoke test for mac-run.py"}
+}
