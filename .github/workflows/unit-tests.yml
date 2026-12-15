@@ -16,6 +16,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      # Desktop recipe and Mac guide logic: plain-dict tests, no macOS needed.
+      - run: python3 -m unittest discover -s tests/unit -p 'mac_*_test.py' -v
       - uses: actions/setup-node@v4
         with:
           node-version: 22
