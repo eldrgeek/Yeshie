@@ -1,0 +1,80 @@
+{
+  "title": "Ask ChatGPT a question in a new chat (ChatGPT desktop)",
+  "aliases": [
+    "ask the frontier models",
+    "ask the frontier models a question",
+    "ask chatgpt in the app",
+    "new chatgpt chat"
+  ],
+  "app": "com.openai.codex",
+  "params": {
+    "prompt": "the question to send"
+  },
+  "steps": [
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "description": "New chat",
+        "exact": true
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXHeading",
+          "text": "on your mind today"
+        }
+      },
+      "timeoutS": 6
+    },
+    {
+      "do": "press",
+      "optional": true,
+      "target": {
+        "role": "AXButton",
+        "description": "Remove project:"
+      },
+      "_why": "a new chat may come bound to a project (a folder); a plain chat has none"
+    },
+    {
+      "do": "setValue",
+      "target": {
+        "role": "AXTextArea",
+        "description": "Ask ChatGPT",
+        "exact": true
+      },
+      "value": "{{prompt}}",
+      "_why": "the composer is labelled 'Ask ChatGPT' only in a plain new chat, so this is also the guard"
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "description": "Send",
+        "exact": true
+      },
+      "until": {
+        "elementGone": {
+          "role": "AXHeading",
+          "text": "on your mind today"
+        }
+      },
+      "timeoutS": 15
+    }
+  ],
+  "doneWhen": {
+    "textAppears": "{{prompt}}"
+  },
+  "_meta": {
+    "status": "verified",
+    "source": "hand-written from mac-guide inspect, 2026-12-15",
+    "note": "bundle com.openai.codex is the current ChatGPT.app",
+    "verified": "2026-12-15 live run through scripts/ask-frontier (about 2 s each)"
+  },
+  "_learned": {
+    "0": [
+      {
+        "role": "AXButton"
+      }
+    ]
+  }
+}

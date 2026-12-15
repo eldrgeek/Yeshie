@@ -355,7 +355,18 @@ def run_recipe(path, values, use_model=True, dry_run=False, heal_write=True):
             node = frame = None
             if step.get('target'):
                 matchers = core.targets_for(recipe, i)
-                node, frame, tier, learned = finder.resolve(step, matchers, app, step.get('waitS', 3.0))
+                if step.get('optional'):
+                    # an optional control (a chip that only some states show): look
+                    # for it briefly at tier 0, and skip the step without healing
+                    node, frame, _m = finder.tier0(matchers, app, step.get('waitS', 0.8))
+                    tier, learned = (0 if node is not None else None), None
+                    if node is None:
+                        row['skipped'] = 'optional target not present'
+                        row['ms'] = int((time.time() - t0) * 1000)
+                        log['steps'].append(row)
+                        continue
+                else:
+                    node, frame, tier, learned = finder.resolve(step, matchers, app, step.get('waitS', 3.0))
                 row['tier'] = tier
                 if node is None:
                     status = 'escalate'

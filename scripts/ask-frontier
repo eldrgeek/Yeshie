@@ -1,0 +1,143 @@
+#!/opt/homebrew/bin/python3
+"""
+ask-frontier — put one question to the frontier models, each in a new chat in its
+own app, with no model in the loop: Claude (Claude.app), ChatGPT (ChatGPT.app),
+Gemini (Antigravity, in the empty scratch project "ask-frontier") and Grok (the
+"Frontier" bot in Grok Bot).
+
+USAGE:
+  ask-frontier "<question>" [--only claude,chatgpt,antigravity,grok] [--dry-run] [--web]
+
+Desktop (the default) runs the four desktop recipes one after another, because
+they share the screen and the keyboard focus. Each is apps/<bundle>/tasks/
+new-chat.recipe.json, run by mac-run.py as AX actions.
+
+--web uses Yeshie's web recipes through the relay on :3333 instead (claude.ai,
+chatgpt.com, grok.com, gemini.google.com). They run in Chrome tabs, in parallel,
+and capture each answer. Antigravity has no web twin; Gemini stands in for it.
+
+Prints one line per app (status and ms) and a JSON summary. Exit 0 only when
+every app reported done; 1 when any failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PY = '/opt/homebrew/bin/python3'
+
+DESKTOP = {
+    'claude': 'apps/com.anthropic.claudefordesktop/tasks/new-chat.recipe.json',
+    'chatgpt': 'apps/com.openai.codex/tasks/new-chat.recipe.json',
+    'antigravity': 'apps/com.google.antigravity/tasks/new-chat.recipe.json',
+    'grok': 'apps/com.anysphere.sand/tasks/new-chat.recipe.json',
+}
+WEB = {
+    'claude': 'claude.ai/tasks/01-submit-prompt.payload.json',
+    'chatgpt': 'chatgpt.com/tasks/01-submit-prompt.payload.json',
+    'antigravity': 'gemini.google.com/tasks/01-submit-prompt.payload.json',
+    'grok': 'grok.com/tasks/01-submit-prompt.payload.json',
+}
+
+
+def run_desktop(name, question, dry_run):
+    cmd = [PY, os.path.join(HERE, 'mac-run.py'), 'run', os.path.join(ROOT, DESKTOP[name]),
+           '--set', f'prompt={question}', '--no-heal-write']
+    if dry_run:
+        cmd.append('--dry-run')
+    t0 = time.time()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    ms = int((time.time() - t0) * 1000)
+    log = None
+    for line in reversed(r.stdout.strip().splitlines()):
+        try:
+            log = json.loads(line)
+            break
+        except ValueError:
+            continue
+    if log is None:
+        return {'app': name, 'status': 'error', 'ms': ms, 'error': (r.stderr or r.stdout).strip()[-300:]}
+    bad = [s for s in log.get('steps', []) if s.get('error')]
+    out = {'app': name, 'status': log.get('status'), 'ms': log.get('ms', ms), 'runId': log.get('runId')}
+    if bad:
+        out['error'] = f"step {bad[0]['i']} ({bad[0]['do']}): {bad[0]['error']}"
+    return out
+
+
+def relay_up():
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:3333/status', timeout=3) as fh:
+            s = json.load(fh)
+        return bool(s.get('ok') and s.get('extensionConnected'))
+    except Exception:
+        return False
+
+
+def run_web(names, question):
+    if not relay_up():
+        return [{'app': n, 'status': 'error', 'ms': 0, 'error': 'Yeshie relay or extension is not up (:3333/status)'} for n in names]
+    procs = {}
+    for n in names:
+        cmd = ['node', os.path.join(HERE, 'run-async.mjs'), os.path.join(ROOT, 'sites', WEB[n]),
+               '--param', f'prompt={question}', '--json']
+        procs[n] = (time.time(), subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT))
+    out = []
+    for n, (t0, p) in procs.items():
+        try:
+            so, se = p.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out.append({'app': n, 'status': 'error', 'ms': int((time.time() - t0) * 1000), 'error': 'timed out after 300 s'})
+            continue
+        row = {'app': n, 'status': 'done' if p.returncode == 0 else 'error', 'ms': int((time.time() - t0) * 1000)}
+        try:
+            res = json.loads(so[so.index('{'):])
+            ans = res.get('result', res).get('buffer') or {}
+            if isinstance(ans, dict):
+                row['answer'] = next((v for k, v in ans.items() if 'response' in k.lower() or 'answer' in k.lower()), None)
+        except Exception:
+            pass
+        if p.returncode != 0:
+            row['error'] = (se or so).strip()[-300:]
+        out.append(row)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Ask the frontier models one question, each in a new chat')
+    ap.add_argument('question')
+    ap.add_argument('--only', help='comma list from: ' + ','.join(DESKTOP))
+    ap.add_argument('--dry-run', action='store_true', help='desktop: find each control, act on nothing')
+    ap.add_argument('--web', action='store_true', help='use the Yeshie web recipes in Chrome instead of the apps')
+    a = ap.parse_args(argv)
+    names = list(DESKTOP)
+    if a.only:
+        names = [n.strip() for n in a.only.split(',') if n.strip()]
+        unknown = [n for n in names if n not in DESKTOP]
+        if unknown:
+            ap.error(f'unknown app(s): {unknown}; use {list(DESKTOP)}')
+    if a.web:
+        results = run_web(names, a.question)
+    else:
+        results = []
+        for n in names:
+            row = run_desktop(n, a.question, a.dry_run)
+            results.append(row)
+            print(f"{n:12} {row['status']:11} {row['ms']:>6} ms  {row.get('error', '')}", flush=True)
+    if a.web:
+        for row in results:
+            print(f"{row['app']:12} {row['status']:11} {row['ms']:>6} ms  {row.get('error') or (row.get('answer') or '')[:120]}")
+    print(json.dumps({'question': a.question, 'mode': 'web' if a.web else 'desktop', 'results': results}))
+    return 0 if all(r['status'] == 'done' for r in results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

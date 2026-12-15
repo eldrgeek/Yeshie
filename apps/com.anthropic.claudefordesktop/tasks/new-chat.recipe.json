@@ -1,0 +1,77 @@
+{
+  "title": "Ask Claude a question in a new chat (Claude desktop)",
+  "aliases": [
+    "ask the frontier models",
+    "ask the frontier models a question",
+    "ask claude in the app",
+    "new claude chat"
+  ],
+  "app": "com.anthropic.claudefordesktop",
+  "params": {
+    "prompt": "the question to send"
+  },
+  "steps": [
+    {
+      "do": "press",
+      "target": {
+        "role": "AXRadioButton",
+        "title": "Claude",
+        "exact": true
+      },
+      "_why": "Chat mode; in Code mode File > New Chat opens a Code session"
+    },
+    {
+      "do": "menu",
+      "path": [
+        "File",
+        "New Chat"
+      ],
+      "until": {
+        "elementAppears": {
+          "role": "AXWebArea",
+          "title": "New session - Claude",
+          "exact": true
+        }
+      },
+      "timeoutS": 6,
+      "_why": "guard: the page is titled 'New session - Claude' only in a fresh chat, so the prompt never goes into an existing conversation (the 'New session' heading is a 1 px screen-reader heading, which the visible-only search skips)"
+    },
+    {
+      "do": "setValue",
+      "target": {
+        "role": "AXTextArea",
+        "description": "Write your prompt to Claude",
+        "exact": true
+      },
+      "value": "{{prompt}}"
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "description": "Send message",
+        "exact": true
+      },
+      "until": {
+        "valueEquals": {
+          "target": {
+            "role": "AXTextArea",
+            "description": "Write your prompt to Claude",
+            "exact": true
+          },
+          "value": ""
+        }
+      },
+      "timeoutS": 10,
+      "_why": "the composer empties when the message is sent; setValue already proved it held the prompt"
+    }
+  ],
+  "doneWhen": {
+    "textAppears": "{{prompt}}"
+  },
+  "_meta": {
+    "status": "verified",
+    "source": "hand-written from mac-guide inspect, 2026-12-15",
+    "verified": "2026-12-15 live run through scripts/ask-frontier (about 2 s each)"
+  }
+}

@@ -202,12 +202,26 @@ def app_element(spec):
     app = running_app(spec)
     if app is None:
         return None
-    elem = AS.AXUIElementCreateApplication(app.processIdentifier())
+    pid = app.processIdentifier()
+    elem = AS.AXUIElementCreateApplication(pid)
     try:
         AS.AXUIElementSetMessagingTimeout(elem, 0.5)
     except Exception:
         pass
+    if pid not in _MANUAL_AX:
+        # Electron and Chromium apps (Antigravity, Grok Bot, Claude) expose their web
+        # content to AX only after a client asks for it, and forget it on relaunch.
+        # Native apps ignore the attribute.
+        _MANUAL_AX.add(pid)
+        try:
+            AS.AXUIElementSetAttributeValue(elem, 'AXManualAccessibility', True)
+            time.sleep(0.3)
+        except Exception:
+            pass
     return elem
+
+
+_MANUAL_AX = set()
 
 
 def roots_for(app_spec, matcher):

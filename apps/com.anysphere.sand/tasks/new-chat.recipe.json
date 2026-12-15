@@ -1,0 +1,67 @@
+{
+  "title": "Ask Grok a question in the Frontier bot (Grok Bot)",
+  "aliases": [
+    "ask the frontier models",
+    "ask the frontier models a question",
+    "ask grok in the app",
+    "ask grok bot"
+  ],
+  "app": "com.anysphere.sand",
+  "params": {
+    "prompt": "the question to send"
+  },
+  "steps": [
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "text": "Frontier"
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXHeading",
+          "text": "Frontier",
+          "exact": true
+        }
+      },
+      "timeoutS": 5,
+      "_why": "Grok Bot has no new-chat control: each bot is one standing conversation. A dedicated bot keeps questions out of Rook and the other bots, and the heading check stops the run if it is not open"
+    },
+    {
+      "do": "setValue",
+      "target": {
+        "role": "AXTextArea",
+        "description": "Prompt",
+        "exact": true
+      },
+      "value": "{{prompt}}"
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "description": "Send message",
+        "exact": true
+      },
+      "until": {
+        "valueEquals": {
+          "target": {
+            "role": "AXTextArea",
+            "description": "Prompt",
+            "exact": true
+          },
+          "value": ""
+        }
+      },
+      "timeoutS": 10
+    }
+  ],
+  "doneWhen": {
+    "textAppears": "{{prompt}}"
+  },
+  "_meta": {
+    "status": "draft",
+    "source": "hand-written from mac-guide inspect, 2026-12-15",
+    "setup": "needs a bot named Frontier (Grok Bot > New Bot > name Frontier > Create), made once"
+  }
+}
