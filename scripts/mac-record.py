@@ -9,6 +9,12 @@ What it sees:
   - every mouse click and key press that reaches the session (a listen-only
     event tap: real input and synthetic events posted by agents alike), each
     click resolved to the AX element under the pointer, with its ancestors;
+  - Accessibility notifications from the frontmost app (AXMenuItemSelected,
+    AXValueChanged, AXWindowCreated). An agent that works through AX actions
+    (an AXPress on a menu item, an AXValue set) posts no click or key, so
+    these are the only trace it leaves. Each one is marked "agent": true when
+    no real click or key came in the second before it, so the compiler adds a
+    step for it and skips the echo of input it already recorded;
   - a 4 Hz watch of the frontmost app, focused window and focused element, so
     a flow driven through AX actions (no events) still leaves focus changes.
 It never records what is typed into a secure (password) field.
@@ -47,6 +53,8 @@ PIDFILE = os.path.join(TRACE_DIR, 'recorder.pid')
 NAMED_KEYS = {36: 'return', 48: 'tab', 53: 'escape', 51: 'delete', 117: 'forwarddelete',
               123: 'left', 124: 'right', 125: 'down', 126: 'up', 76: 'enter'}
 REV_KEYS = None
+AX_NOTES = ('AXMenuItemSelected', 'AXValueChanged', 'AXWindowCreated')
+AGENT_GAP_S = 1.0  # an AX notification with no click or key this long before it came from an agent
 
 
 def die(msg):
@@ -95,6 +103,9 @@ class Recorder:
         self.text_node = None
         self.text_app = None
         self.text_window = None
+        self.last_input_t = 0.0
+        self.observers = {}  # pid -> AXObserver, kept alive while recording
+        self.last_value = {}  # (pid, role, title, description, identifier) -> last value seen
 
     def emit(self, ev):
         ev['t'] = round(time.time(), 3)
@@ -118,6 +129,7 @@ class Recorder:
         return el
 
     def on_click(self, x, y):
+        self.last_input_t = time.time()
         self.flush_text()
         try:
             err, el = mg.AS.AXUIElementCopyElementAtPosition(self.syswide, x, y, None)
@@ -135,6 +147,7 @@ class Recorder:
                    'window': window_title(anc), 'node': attrs_of(el), 'ancestors': anc})
 
     def on_key(self, keycode, chars, flags):
+        self.last_input_t = time.time()
         Q = _q()
         mods = []
         if flags & Q.kCGEventFlagMaskCommand:
@@ -165,12 +178,64 @@ class Recorder:
         app = mg.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         return (app.bundleIdentifier() or app.localizedName()) if app else None
 
+    # -- AX notifications: the trail an agent's AX actions leave
+
+    def watch_app(self, pid):
+        if not pid or pid in self.observers or pid == os.getpid():
+            return
+        try:
+            err, obs = mg.AS.AXObserverCreate(pid, self.on_ax, None)
+        except Exception as exc:
+            self.emit({'kind': 'error', 'error': f'AXObserverCreate {pid}: {exc}'})
+            return
+        if err != 0 or obs is None:
+            self.emit({'kind': 'error', 'error': f'AXObserverCreate {pid} returned {err}'})
+            return
+        app_el = mg.AS.AXUIElementCreateApplication(pid)
+        added = []
+        for note in AX_NOTES:
+            try:
+                if mg.AS.AXObserverAddNotification(obs, app_el, note, None) == 0:
+                    added.append(note)
+            except Exception:
+                pass
+        Q = _q()
+        Q.CFRunLoopAddSource(Q.CFRunLoopGetCurrent(), mg.AS.AXObserverGetRunLoopSource(obs),
+                             Q.kCFRunLoopDefaultMode)
+        self.observers[pid] = (obs, app_el)
+        self.emit({'kind': 'watch', 'pid': pid, 'app': bundle_for_pid(pid), 'notes': added})
+
+    def on_ax(self, observer, element, note, refcon):
+        try:
+            agent = time.time() - self.last_input_t > AGENT_GAP_S
+            a = attrs_of(element)
+            try:
+                _, pid = mg.AS.AXUIElementGetPid(element, None)
+            except Exception:
+                pid = None
+            if note == 'AXValueChanged':
+                if a.get('role') not in core.EDITABLE_ROLES and not core._is_secret(a):
+                    return
+                key = (pid, a.get('role'), a.get('title'), a.get('description'), a.get('identifier'))
+                if self.last_value.get(key) == a.get('value'):
+                    return
+                self.last_value[key] = a.get('value')
+            anc = ancestors_of(element)
+            self.emit({'kind': 'ax', 'note': str(note), 'agent': agent,
+                       'app': bundle_for_pid(pid) if pid else self.frontmost(),
+                       'window': window_title(anc), 'node': a, 'ancestors': anc})
+        except Exception as exc:  # a bad notification must not stop the recording
+            self.emit({'kind': 'error', 'error': f'ax {note}: {exc}'})
+
     def poll(self):
         front = self.frontmost()
         if front != self.last_front:
             self.flush_text()
             self.last_front = front
             self.emit({'kind': 'activate', 'app': front})
+            app = mg.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is not None:
+                self.watch_app(app.processIdentifier())
         el = self.focused()
         if el is not None:
             a = attrs_of(el)

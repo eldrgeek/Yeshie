@@ -245,6 +245,58 @@ class Compile(unittest.TestCase):
         self.assertIn('item', p['params'])
 
 
+class AgentTrail(unittest.TestCase):
+    """What an agent working through AX actions leaves: notifications, no input."""
+    MENU_ANC = [{'role': 'AXMenuBar'}, {'role': 'AXMenuBarItem', 'title': 'File'}, {'role': 'AXMenu'}]
+    FIELD = {'role': 'AXTextField', 'description': 'To'}
+
+    def test_agent_menu_and_value(self):
+        events = [
+            {'kind': 'activate', 'app': 'com.apple.mail'},
+            {'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': True, 'app': 'com.apple.mail',
+             'node': {'role': 'AXMenuItem', 'title': 'New Message'}, 'ancestors': self.MENU_ANC},
+            {'kind': 'focus', 'app': 'com.apple.mail', 'window': 'New Message', 'node': {'role': 'AXTextField'}},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'com.apple.mail', 'window': 'New Message',
+             'node': {**self.FIELD, 'value': 'e'}},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'com.apple.mail', 'window': 'New Message',
+             'node': {**self.FIELD, 'value': 'eric@example.com'}},
+        ]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'][0], {'do': 'menu', 'path': ['File', 'New Message']})
+        self.assertEqual(len(r['steps']), 2)
+        self.assertEqual(r['steps'][1]['do'], 'setValue')
+        self.assertEqual(r['steps'][1]['value'], 'eric@example.com')
+        self.assertEqual(r['steps'][1]['target']['description'], 'To')
+        self.assertFalse(any('no recorded click' in n for n in notes))
+        core.check_recipe(r)
+
+    def test_echo_of_real_input_is_skipped(self):
+        events = [
+            {'kind': 'click', 'app': 'com.apple.mail', 'node': {'role': 'AXMenuItem', 'title': 'New Message'},
+             'ancestors': self.MENU_ANC},
+            {'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': False, 'app': 'com.apple.mail',
+             'node': {'role': 'AXMenuItem', 'title': 'New Message'}, 'ancestors': self.MENU_ANC},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': False, 'app': 'com.apple.mail',
+             'node': {**self.FIELD, 'value': 'x'}},
+        ]
+        r, _ = core.compile_trace(events)
+        self.assertEqual([s['do'] for s in r['steps']], ['menu'])
+
+    def test_agent_secret_value_is_never_kept(self):
+        events = [{'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'x',
+                   'node': {'role': 'AXTextField', 'subrole': 'AXSecureTextField', 'description': 'Password'}}]
+        r, _ = core.compile_trace(events)
+        self.assertEqual(r['steps'][0]['value'], '{{secret}}')
+        self.assertIn('secret', r['params'])
+
+    def test_untitled_agent_menu_item_is_flagged(self):
+        events = [{'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': True, 'app': 'x',
+                   'node': {'role': 'AXMenuItem'}, 'ancestors': []}]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+        self.assertTrue(any('no title' in n for n in notes))
+
+
 class Routing(unittest.TestCase):
     def test_route(self):
         recipes = [('a', {'title': 'New note in Notes', 'aliases': ['jot this down']}),
