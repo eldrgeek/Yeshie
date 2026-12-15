@@ -1,0 +1,117 @@
+{
+  "title": "Ask Gemini a question in a new Antigravity conversation (scratch project)",
+  "aliases": [
+    "ask the frontier models",
+    "ask the frontier models a question",
+    "ask antigravity",
+    "ask gemini in antigravity"
+  ],
+  "app": "com.google.antigravity",
+  "params": {
+    "prompt": "the question to send"
+  },
+  "steps": [
+    {
+      "do": "press",
+      "target": {
+        "role": "AXLink",
+        "title": "New Conversation",
+        "exact": true
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXPopUpButton",
+          "description": "Select project"
+        }
+      },
+      "timeoutS": 6
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXPopUpButton",
+        "description": "Select project"
+      }
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXMenuItem",
+        "text": "ask-frontier"
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXPopUpButton",
+          "description": "Select project, current: ask-frontier",
+          "exact": true
+        }
+      },
+      "timeoutS": 5,
+      "_why": "the empty scratch project ~/Projects/_scratch/ask-frontier, never a code workspace"
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXPopUpButton",
+        "description": "Select model"
+      }
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXMenuItem",
+        "text": "Gemini 4 Neon Medium"
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXPopUpButton",
+          "description": "Select model, current: Gemini"
+        }
+      },
+      "timeoutS": 5
+    },
+    {
+      "do": "setValue",
+      "target": {
+        "role": "AXTextArea",
+        "description": "Message input",
+        "exact": true
+      },
+      "value": "{{prompt}}"
+    },
+    {
+      "do": "press",
+      "target": {
+        "role": "AXButton",
+        "description": "Send message",
+        "exact": true
+      },
+      "until": {
+        "elementAppears": {
+          "role": "AXButton",
+          "description": "Conversation:"
+        }
+      },
+      "timeoutS": 15,
+      "_why": "a sent conversation gets a title button 'Conversation: <title>'; the 'You said' heading is 1 px and invisible to the search"
+    }
+  ],
+  "doneWhen": {
+    "textAppears": "{{prompt}}"
+  },
+  "_meta": {
+    "status": "verified",
+    "source": "hand-written from mac-guide inspect, 2026-12-15",
+    "setup": "the project ask-frontier was made once with: cd ~/Projects/_scratch/ask-frontier && agy -p 'Reply OK' --new-project --sandbox --mode plan",
+    "verified": "2026-12-15 live run through scripts/ask-frontier (about 2 s each)"
+  },
+  "_learned": {
+    "0": [
+      {
+        "role": "AXLink",
+        "description": "New Conversation",
+        "exact": true
+      }
+    ]
+  }
+}

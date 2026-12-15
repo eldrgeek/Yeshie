@@ -39,7 +39,22 @@ Every run writes a log to `~/.yeshie/mac-runs/<runId>.json`, with the time and t
 }
 ```
 
-Actions: `press`, `focus`, `setValue` (target and value), `type` (text, optional target), `key` (`"cmd+shift+n"`), `menu` (path), `open` (url or app), `waitFor` (until), `shell` (cmd). Any step can carry `until` (a doneWhen to wait for), `timeoutS`, `waitS` (how long to look for its target) and `app` (when the step acts in another app). Targets and doneWhen use the same keys as Mac guides (see `scripts/mac-guide.py`). `doneWhen` is required, because a run that cannot prove the task happened is reported as unverified (exit 4).
+Actions: `press`, `focus`, `setValue` (target and value), `type` (text, optional target), `key` (`"cmd+shift+n"`), `menu` (path), `open` (url or app), `waitFor` (until), `shell` (cmd). Any step can carry `optional: true` (if its target is not there within `waitS`, default 0.8 s, the step is skipped with no healing), `until` (a doneWhen to wait for), `timeoutS`, `waitS` (how long to look for its target) and `app` (when the step acts in another app). Targets and doneWhen use the same keys as Mac guides (see `scripts/mac-guide.py`). `doneWhen` is required, because a run that cannot prove the task happened is reported as unverified (exit 4).
+
+## Ask the frontier models
+
+`scripts/ask-frontier "<question>" [--only claude,chatgpt,antigravity,grok] [--dry-run] [--web]` puts one question to four models, each in a new chat in its own desktop app. It runs the four `new-chat` recipes one after another, because they share the screen and keyboard focus, and prints each app's status and time. It exits 1 if any app failed.
+
+| App | Bundle | What the recipe does | Live result 2026-12-15 |
+| --- | --- | --- | --- |
+| Claude | `com.anthropic.claudefordesktop` | Chat mode, File > New Chat, waits for the page title "New session - Claude", fills the composer, sends, waits for the composer to empty | done, 2.1 s |
+| ChatGPT | `com.openai.codex` (the current ChatGPT.app) | New chat, removes a project chip if the chat came bound to a folder, fills "Ask ChatGPT" (only a plain chat has that label), sends | done, 2.4 s |
+| Antigravity | `com.google.antigravity` | New Conversation, project `ask-frontier` (the empty folder `~/Projects/_scratch/ask-frontier`, never a code workspace), model Gemini 4 Neon Medium, sends | done, 2.1 s |
+| Grok Bot | `com.anysphere.sand` | Opens the bot named "Frontier" (Grok Bot has no new-chat control; each bot is one standing conversation), sends | draft: the Frontier bot does not exist yet |
+
+Each recipe proves a fresh chat is open before it types, so a question never lands in an existing conversation or over a draft. `--web` runs Yeshie's web recipes for claude.ai, chatgpt.com, grok.com and gemini.google.com through the relay instead; those capture the answers. Antigravity has no web twin, so Gemini stands in for it.
+
+Two things learned while building it. Electron and Chromium apps (Antigravity, Grok Bot) show their content to AX only after a client sets `AXManualAccessibility`, and forget it when they relaunch, so `mac-guide.py` now sets it on every app it opens. Several apps mark a fresh chat with a 1-pixel screen-reader heading, which the visible-only search skips; guard on a visible control or the page title instead.
 
 ## Where this beats Skydive and where it doesn't
 

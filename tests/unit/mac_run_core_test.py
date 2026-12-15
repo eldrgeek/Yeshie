@@ -256,6 +256,39 @@ class Routing(unittest.TestCase):
         self.assertEqual(core.route('book a flight', recipes), [])
 
 
+class AskFrontier(unittest.TestCase):
+    BUNDLES = ('com.anthropic.claudefordesktop', 'com.openai.codex', 'com.google.antigravity', 'com.anysphere.sand')
+
+    def recipes(self):
+        return [(b, os.path.join(ROOT, 'apps', b, 'tasks', 'new-chat.recipe.json')) for b in self.BUNDLES]
+
+    def test_recipes_check_and_route(self):
+        loaded = []
+        for b, path in self.recipes():
+            r = core.load_recipe(path, {'prompt': 'Is "x" a \\ thing?\nyes'})
+            core.check_recipe(r)
+            self.assertEqual(r['app'], b)
+            self.assertIn('ask the frontier models', r['aliases'])
+            self.assertTrue(any(st.get('value') == 'Is "x" a \\ thing?\nyes' for st in r['steps']))
+            loaded.append((path, json.load(open(path))))
+        hits = core.route('ask the frontier models', loaded)
+        self.assertEqual(len(hits), 4)
+
+    def test_each_recipe_guards_before_typing(self):
+        # the prompt must never be typed until a step has proved a fresh chat (or the
+        # dedicated bot) is open: some until/target check comes before the setValue
+        for b, path in self.recipes():
+            r = json.load(open(path))
+            i = next(i for i, st in enumerate(r['steps']) if st['do'] == 'setValue')
+            self.assertTrue(any(st.get('until') for st in r['steps'][:i]) or
+                            r['steps'][i]['target'].get('exact'), b)
+
+    def test_cli_rejects_unknown_app(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'ask-frontier'), 'q', '--only', 'bard'],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('unknown app', r.stderr)
+
 class Cli(unittest.TestCase):
     def test_compile_cli_and_list(self):
         with tempfile.TemporaryDirectory() as d:
