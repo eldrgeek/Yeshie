@@ -297,6 +297,53 @@ class AgentTrail(unittest.TestCase):
         self.assertTrue(any('no title' in n for n in notes))
 
 
+    def test_agent_new_window_infers_one_menu_step(self):
+        # AXPress on a menu item posts no AXMenuItemSelected; only the window shows.
+        events = [
+            {'kind': 'activate', 'app': 'com.apple.TextEdit'},
+            {'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'com.apple.TextEdit',
+             'window': 'Untitled 3', 'node': {'role': 'AXWindow', 'title': 'Untitled 3'},
+             'menuGuess': [['File', 'New']]},
+            {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 3', 'node': {'role': 'AXTextArea'}},
+        ]
+        events.insert(0, {'kind': 'activate', 'app': 'com.anthropic.claudefordesktop'})
+        events.insert(2, {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 2', 'node': {}})
+        events.insert(3, {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 3', 'node': {}})
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['app'], 'com.apple.TextEdit')
+        self.assertEqual(r['steps'][0]['do'], 'menu')
+        self.assertNotIn('app', r['steps'][0])
+        self.assertEqual(r['steps'][0]['path'], ['File', 'New'])
+        self.assertTrue(any('inferred' in n for n in notes))
+        self.assertFalse(any('no recorded click' in n for n in notes))
+        core.check_recipe(r)
+
+    def test_window_opened_during_recording_is_not_pinned(self):
+        events = [
+            {'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'a', 'window': 'Untitled 5',
+             'node': {'role': 'AXWindow', 'title': 'Untitled 5'}, 'menuGuess': [['File', 'New']]},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'a', 'window': 'Untitled 5',
+             'node': {'role': 'AXTextArea', 'identifier': 'First Text View', 'value': 'v'}},
+            {'kind': 'click', 'app': 'a', 'window': 'Inbox', 'node': {'role': 'AXButton', 'title': 'Go'}},
+        ]
+        r, notes = core.compile_trace(events)
+        self.assertNotIn('window', r['steps'][1]['target'])
+        self.assertEqual(r['steps'][2]['target'].get('window'), 'Inbox')  # a pre-existing window stays pinned
+        self.assertTrue(any("'Untitled 5' was opened during" in n for n in notes))
+
+    def test_agent_new_window_with_several_guesses_is_only_noted(self):
+        events = [{'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'x', 'window': 'W',
+                   'node': {'role': 'AXWindow', 'title': 'W'}, 'menuGuess': [['File', 'New'], ['File', 'New Tab']]}]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+        self.assertTrue(any('likely did it' in n for n in notes))
+
+    def test_window_from_real_input_adds_nothing(self):
+        events = [{'kind': 'ax', 'note': 'AXWindowCreated', 'agent': False, 'app': 'x', 'window': 'W',
+                   'node': {'role': 'AXWindow', 'title': 'W'}, 'menuGuess': [['File', 'New']]}]
+        r, _ = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+
 class Routing(unittest.TestCase):
     def test_route(self):
         recipes = [('a', {'title': 'New note in Notes', 'aliases': ['jot this down']}),
