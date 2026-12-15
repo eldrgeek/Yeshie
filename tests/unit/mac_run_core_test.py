@@ -245,6 +245,105 @@ class Compile(unittest.TestCase):
         self.assertIn('item', p['params'])
 
 
+class AgentTrail(unittest.TestCase):
+    """What an agent working through AX actions leaves: notifications, no input."""
+    MENU_ANC = [{'role': 'AXMenuBar'}, {'role': 'AXMenuBarItem', 'title': 'File'}, {'role': 'AXMenu'}]
+    FIELD = {'role': 'AXTextField', 'description': 'To'}
+
+    def test_agent_menu_and_value(self):
+        events = [
+            {'kind': 'activate', 'app': 'com.apple.mail'},
+            {'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': True, 'app': 'com.apple.mail',
+             'node': {'role': 'AXMenuItem', 'title': 'New Message'}, 'ancestors': self.MENU_ANC},
+            {'kind': 'focus', 'app': 'com.apple.mail', 'window': 'New Message', 'node': {'role': 'AXTextField'}},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'com.apple.mail', 'window': 'New Message',
+             'node': {**self.FIELD, 'value': 'e'}},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'com.apple.mail', 'window': 'New Message',
+             'node': {**self.FIELD, 'value': 'eric@example.com'}},
+        ]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'][0], {'do': 'menu', 'path': ['File', 'New Message']})
+        self.assertEqual(len(r['steps']), 2)
+        self.assertEqual(r['steps'][1]['do'], 'setValue')
+        self.assertEqual(r['steps'][1]['value'], 'eric@example.com')
+        self.assertEqual(r['steps'][1]['target']['description'], 'To')
+        self.assertFalse(any('no recorded click' in n for n in notes))
+        core.check_recipe(r)
+
+    def test_echo_of_real_input_is_skipped(self):
+        events = [
+            {'kind': 'click', 'app': 'com.apple.mail', 'node': {'role': 'AXMenuItem', 'title': 'New Message'},
+             'ancestors': self.MENU_ANC},
+            {'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': False, 'app': 'com.apple.mail',
+             'node': {'role': 'AXMenuItem', 'title': 'New Message'}, 'ancestors': self.MENU_ANC},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': False, 'app': 'com.apple.mail',
+             'node': {**self.FIELD, 'value': 'x'}},
+        ]
+        r, _ = core.compile_trace(events)
+        self.assertEqual([s['do'] for s in r['steps']], ['menu'])
+
+    def test_agent_secret_value_is_never_kept(self):
+        events = [{'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'x',
+                   'node': {'role': 'AXTextField', 'subrole': 'AXSecureTextField', 'description': 'Password'}}]
+        r, _ = core.compile_trace(events)
+        self.assertEqual(r['steps'][0]['value'], '{{secret}}')
+        self.assertIn('secret', r['params'])
+
+    def test_untitled_agent_menu_item_is_flagged(self):
+        events = [{'kind': 'ax', 'note': 'AXMenuItemSelected', 'agent': True, 'app': 'x',
+                   'node': {'role': 'AXMenuItem'}, 'ancestors': []}]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+        self.assertTrue(any('no title' in n for n in notes))
+
+
+    def test_agent_new_window_infers_one_menu_step(self):
+        # AXPress on a menu item posts no AXMenuItemSelected; only the window shows.
+        events = [
+            {'kind': 'activate', 'app': 'com.apple.TextEdit'},
+            {'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'com.apple.TextEdit',
+             'window': 'Untitled 3', 'node': {'role': 'AXWindow', 'title': 'Untitled 3'},
+             'menuGuess': [['File', 'New']]},
+            {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 3', 'node': {'role': 'AXTextArea'}},
+        ]
+        events.insert(0, {'kind': 'activate', 'app': 'com.anthropic.claudefordesktop'})
+        events.insert(2, {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 2', 'node': {}})
+        events.insert(3, {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 3', 'node': {}})
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['app'], 'com.apple.TextEdit')
+        self.assertEqual(r['steps'][0]['do'], 'menu')
+        self.assertNotIn('app', r['steps'][0])
+        self.assertEqual(r['steps'][0]['path'], ['File', 'New'])
+        self.assertTrue(any('inferred' in n for n in notes))
+        self.assertFalse(any('no recorded click' in n for n in notes))
+        core.check_recipe(r)
+
+    def test_window_opened_during_recording_is_not_pinned(self):
+        events = [
+            {'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'a', 'window': 'Untitled 5',
+             'node': {'role': 'AXWindow', 'title': 'Untitled 5'}, 'menuGuess': [['File', 'New']]},
+            {'kind': 'ax', 'note': 'AXValueChanged', 'agent': True, 'app': 'a', 'window': 'Untitled 5',
+             'node': {'role': 'AXTextArea', 'identifier': 'First Text View', 'value': 'v'}},
+            {'kind': 'click', 'app': 'a', 'window': 'Inbox', 'node': {'role': 'AXButton', 'title': 'Go'}},
+        ]
+        r, notes = core.compile_trace(events)
+        self.assertNotIn('window', r['steps'][1]['target'])
+        self.assertEqual(r['steps'][2]['target'].get('window'), 'Inbox')  # a pre-existing window stays pinned
+        self.assertTrue(any("'Untitled 5' was opened during" in n for n in notes))
+
+    def test_agent_new_window_with_several_guesses_is_only_noted(self):
+        events = [{'kind': 'ax', 'note': 'AXWindowCreated', 'agent': True, 'app': 'x', 'window': 'W',
+                   'node': {'role': 'AXWindow', 'title': 'W'}, 'menuGuess': [['File', 'New'], ['File', 'New Tab']]}]
+        r, notes = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+        self.assertTrue(any('likely did it' in n for n in notes))
+
+    def test_window_from_real_input_adds_nothing(self):
+        events = [{'kind': 'ax', 'note': 'AXWindowCreated', 'agent': False, 'app': 'x', 'window': 'W',
+                   'node': {'role': 'AXWindow', 'title': 'W'}, 'menuGuess': [['File', 'New']]}]
+        r, _ = core.compile_trace(events)
+        self.assertEqual(r['steps'], [])
+
 class Routing(unittest.TestCase):
     def test_route(self):
         recipes = [('a', {'title': 'New note in Notes', 'aliases': ['jot this down']}),

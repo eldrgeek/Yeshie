@@ -330,6 +330,14 @@ def _is_secret(node):
     return bool(node) and (node.get('role') in SECRET_ROLES or node.get('subrole') in SECRET_SUBROLES)
 
 
+def menu_path(node, ancestors):
+    """['File', 'New'] for a menu item and its ancestors, or None when a title is missing."""
+    path = [a.get('title') for a in ancestors or []
+            if a.get('role') in ('AXMenuBarItem', 'AXMenuItem') and a.get('title')]
+    path.append(node.get('title'))
+    return path if all(path) and len(path) >= 2 else None
+
+
 def compile_trace(events, title=None, app=None):
     """
     Turn recorder events into a draft recipe. Event kinds:
@@ -337,6 +345,11 @@ def compile_trace(events, title=None, app=None):
       {"kind": "text", "app", "window", "node": attrs, "text": "..."}   typed characters
       {"kind": "key", "app", "keys": "cmd+n"}                          a shortcut or Return/Tab/Esc
       {"kind": "activate", "app"}                                      app came to front
+      {"kind": "ax", "note", "agent", "app", "window", "node", "ancestors"}
+          an Accessibility notification. Only those marked agent (no click or key
+          just before) become steps: AXMenuItemSelected a menu step, AXValueChanged
+          on a field a setValue step (consecutive changes to one field keep the last),
+          AXWindowCreated with exactly one "menuGuess" path an inferred menu step.
     A click on a text field followed by typing becomes one setValue step. A click
     on a menu item becomes a menu step. Typing into a secure field becomes {{secret}}.
     Returns (recipe, notes) where notes list what a reviewer should settle.
@@ -355,11 +368,55 @@ def compile_trace(events, title=None, app=None):
             # event, so all the trail shows is focus landing in a new window. Say so
             # rather than drop it: the reviewer adds the step that opened the window.
             win = ev.get('window')
-            if win and last_window and win != last_window and last_input not in ('click', 'key'):
+            if win and last_window and win != last_window and last_input not in ('click', 'key', 'ax'):
                 notes.append(f'before step {len(steps)}: focus moved to window {win!r} with no recorded '
                              'click or key; an AX action did it. Add the step (often a menu step).')
             last_window = win or last_window
             last_input = 'focus'
+            continue
+        if kind == 'ax':
+            if not ev.get('agent'):
+                continue  # the echo of a click or key already recorded
+            step_app = {'app': ev_app} if ev_app and ev_app != first_app else {}
+            note = ev.get('note')
+            if note == 'AXMenuItemSelected':
+                path = menu_path(node, ev.get('ancestors'))
+                if path:
+                    steps.append({'do': 'menu', 'path': path, **step_app})
+                    last_input, pending_field = 'ax', None
+                else:
+                    notes.append(f'step {len(steps)}: an agent chose a menu item with no title; add it by hand')
+            elif note == 'AXWindowCreated':
+                # An AXPress on a menu item posts no AXMenuItemSelected (checked live on
+                # macOS 26, TextEdit File > New): only the window it made shows. The
+                # recorder lists the app's enabled New... menu items as menuGuess.
+                guess = ev.get('menuGuess') or []
+                if len(guess) == 1:
+                    steps.append({'do': 'menu', 'path': guess[0], '_inferred': 'from a new window', **step_app})
+                    win = ev.get('window') or node.get('title')
+                    notes[:] = [n for n in notes if not (f'window {win!r} with no recorded' in n)]
+                    notes.append(f'step {len(steps) - 1}: menu {guess[0]} is inferred: an agent opened window '
+                                 f'{ev.get("window") or node.get("title")!r} with no click or key; confirm it')
+                    last_input, pending_field = 'ax', None
+                elif guess:
+                    notes.append(f'before step {len(steps)}: an agent opened window '
+                                 f'{ev.get("window") or node.get("title")!r}; one of {guess} likely did it')
+                    last_input = 'ax'
+            elif note == 'AXValueChanged':
+                m = matcher_for(node, ev.get('window'), ev.get('ancestors') or [])
+                value = '{{secret}}' if _is_secret(node) else node.get('value')
+                if _is_secret(node):
+                    params['secret'] = 'typed into a secure field; never stored'
+                if value is None:
+                    continue
+                last = steps[-1] if steps else {}
+                if last.get('do') == 'setValue' and last.get('target') == m:
+                    last['value'] = value
+                elif last.get('do') == 'focus' and last.get('target') == m:
+                    steps[-1] = {'do': 'setValue', 'target': m, 'value': value, **step_app}
+                else:
+                    steps.append({'do': 'setValue', 'target': m, 'value': value, **step_app})
+                last_input, pending_field = 'ax', None
             continue
         if kind in ('click', 'key', 'text'):
             last_input = kind
@@ -373,10 +430,8 @@ def compile_trace(events, title=None, app=None):
         if kind == 'click':
             anc = ev.get('ancestors') or []
             if node.get('role') == 'AXMenuItem':
-                path = [a.get('title') for a in anc
-                        if a.get('role') in ('AXMenuBarItem', 'AXMenuItem') and a.get('title')]
-                path.append(node.get('title'))
-                if all(path) and len(path) >= 2:
+                path = menu_path(node, anc)
+                if path:
                     steps.append({'do': 'menu', 'path': path, **step_app})
                     pending_field = None
                     continue
@@ -411,6 +466,31 @@ def compile_trace(events, title=None, app=None):
         elif kind == 'key':
             steps.append({'do': 'key', 'keys': ev.get('keys'), **step_app})
             pending_field = None
+    # A window the task itself opened ("Untitled 5") gets a new title on every run,
+    # so a target pinned to that title would act on a stale window from an earlier
+    # run. Unpin it: without a window, targets resolve front to back, newest first.
+    made = {ev.get('window') or (ev.get('node') or {}).get('title') for ev in events
+            if ev.get('kind') == 'ax' and ev.get('note') == 'AXWindowCreated'} - {None, ''}
+    unpinned = set()
+    for st in steps:
+        t = st.get('target')
+        if isinstance(t, dict) and t.get('window') in made:
+            unpinned.add(t.pop('window'))
+        if isinstance(t, dict) and t.get('role') == 'AXWindow' and t.get('title') in made:
+            unpinned.add(t.pop('title'))
+            t.pop('exact', None)
+    for w in sorted(unpinned):
+        notes.append(f'window {w!r} was opened during the recording, so steps no longer pin its title '
+                     '(the next run names it differently); they act on the frontmost matching window')
+    if not app and steps and steps[0].get('app'):
+        # the recorder starts with whatever app was in front (often the terminal or
+        # the agent's own app); the task belongs to the app of its first step
+        first_app = steps[0]['app']
+        for st in steps:
+            if st.get('app') == first_app and st.get('do') != 'open':
+                del st['app']
+        if steps[0].get('do') == 'open':
+            steps.pop(0)
     recipe = {
         'title': title or 'Recorded task',
         'app': first_app,
