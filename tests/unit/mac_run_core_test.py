@@ -98,6 +98,16 @@ class Healing(unittest.TestCase):
         self.assertGreater(renamed, 0.4)
         self.assertEqual(core.score({'role': 'AXStaticText', 'value': 'New Note', 'frame': F}, m), 0.0)
 
+    def test_unlabelled_same_role_stays_in_running(self):
+        m = {'role': 'AXTextArea', 'description': 'Documnt bdy'}
+        s = core.score({'role': 'AXTextArea', 'frame': F}, m)
+        self.assertGreater(s, 0.0)
+        self.assertIsNone(core.confident([(s, 'a', {})]))  # never acted on without the model
+        self.assertEqual(core.score({'role': 'AXTextArea', 'description': 'Notes', 'frame': F}, m), 0.0)
+        self.assertEqual(core.score({'role': 'AXStaticText', 'frame': F}, m), 0.0)
+        # an identifier cannot contradict a description (TextEdit's text area)
+        self.assertGreater(core.score({'role': 'AXTextArea', 'identifier': 'First Text View', 'frame': F}, m), 0.0)
+
     def test_score_cousin_role_and_field_move(self):
         m = {'role': 'AXButton', 'title': 'Share'}
         s = core.score({'role': 'AXMenuButton', 'description': 'Share', 'frame': F}, m)
@@ -114,6 +124,15 @@ class Healing(unittest.TestCase):
         self.assertEqual([r[1] for r in ranked], ['a'])  # c is invisible, b scores 0
         self.assertIsNotNone(core.confident(ranked, floor=0.6))
         self.assertIsNone(core.confident(ranked, floor=0.9))
+
+    def test_heal_does_not_pin_a_window_the_author_did_not(self):
+        learned = {'role': 'AXTextArea', 'identifier': 'First Text View', 'exact': True, 'window': 'Untitled 2'}
+        self.assertNotIn('window', core.unpin_window(learned, [{'role': 'AXTextArea', 'description': 'x'}]))
+        self.assertEqual(core.unpin_window(learned, [{'role': 'AXTextArea', 'window': 'Untitled'}]), learned)
+
+    def test_describe_names_the_window(self):
+        d = core.describe({'role': 'AXTextArea', 'identifier': 'First Text View', 'window': 'Untitled 3 (front)'})
+        self.assertIn('in window "Untitled 3 (front)"', d)
 
     def test_confident_needs_margin(self):
         ranked = [(0.9, 'a', {}), (0.85, 'b', {})]
@@ -196,6 +215,28 @@ class Compile(unittest.TestCase):
         self.assertIn('secret', r['params'])
         self.assertTrue(any('doneWhen' in n for n in notes))
         core.check_recipe(r)
+
+    def test_ax_driven_window_change_is_noted(self):
+        # a run driven by AX actions (mac-run itself, or another agent) posts no
+        # click for the menu, so only focus moving to a new window shows it
+        events = [
+            {'kind': 'activate', 'app': 'com.apple.TextEdit'},
+            {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 2', 'node': {'role': 'AXTextArea'}},
+            {'kind': 'focus', 'app': 'com.apple.TextEdit', 'window': 'Untitled 3', 'node': {'role': 'AXTextArea'}},
+            {'kind': 'text', 'app': 'com.apple.TextEdit', 'node': {'role': 'AXTextArea'}, 'text': 'hello'},
+        ]
+        r, notes = core.compile_trace(events)
+        self.assertEqual([s['do'] for s in r['steps']], ['type'])
+        self.assertTrue(any("'Untitled 3'" in n and 'AX action' in n for n in notes))
+
+    def test_click_then_new_window_is_not_noted(self):
+        events = [
+            {'kind': 'focus', 'app': 'a', 'window': 'One', 'node': {}},
+            {'kind': 'key', 'app': 'a', 'keys': 'cmd+n'},
+            {'kind': 'focus', 'app': 'a', 'window': 'Two', 'node': {}},
+        ]
+        _, notes = core.compile_trace(events)
+        self.assertFalse(any('AX action' in n for n in notes))
 
     def test_parameterize(self):
         r, _ = core.compile_trace(self.EVENTS[:6])

@@ -114,6 +114,19 @@ def targets_for(recipe, index):
     return out
 
 
+def unpin_window(learned, matchers):
+    """
+    Drop the window title from a healed matcher unless a written matcher named a
+    window. A heal must not add a constraint the author did not write: a pinned
+    "Untitled 2" makes the next run act on that old document, not the new one.
+    """
+    if not isinstance(learned, dict) or 'window' not in learned:
+        return learned
+    if any(isinstance(m, dict) and m.get('window') for m in matchers):
+        return learned
+    return {k: v for k, v in learned.items() if k != 'window'}
+
+
 def remember(recipe, index, matcher, keep=3):
     """Put a healed matcher in front for step index (kept in recipe['_learned'])."""
     learned = recipe.setdefault('_learned', {})
@@ -198,6 +211,14 @@ def score(attrs, matcher, window_title=None):
             top = max(top, overlap if (f == k or k == 'text') else overlap * 0.85)
         best.append(top)
     text_part = sum(best) / len(best) if best else 0.0
+    asked = [f for k, _ in wanted for f in (TEXT_FIELDS if k == 'text' else (k,))]
+    if text_part == 0.0 and not any(_tokens(attrs.get(f)) for f in asked):
+        # A node of the right role that has none of the fields we asked for (a
+        # document's text area has no description) cannot contradict them, so it
+        # stays in the running for the model and the escalation list, well below
+        # the confident floor. A node whose own value for that field disagrees
+        # still scores 0.
+        text_part = 0.2
     s = role_part * text_part
     if matcher.get('window') and window_title is not None:
         if guide_core._norm(matcher['window']) not in guide_core._norm(window_title):
@@ -238,6 +259,8 @@ def describe(attrs):
         v = attrs.get(k)
         if v not in (None, '') and not (isinstance(v, str) and len(v) > 80):
             parts.append(f'{k}={json.dumps(v) if isinstance(v, str) else v}')
+    if attrs.get('window'):
+        parts.append(f'in window {json.dumps(attrs["window"])}')
     return ' '.join(parts)
 
 
@@ -321,11 +344,27 @@ def compile_trace(events, title=None, app=None):
     steps, notes, params = [], [], {}
     first_app = app
     pending_field = None  # (index into steps, node) of a press on an editable field
+    last_window, last_input = None, None
     for ev in events:
         kind = ev.get('kind')
         ev_app = ev.get('app')
         first_app = first_app or ev_app
         node = ev.get('node') or {}
+        if kind == 'focus':
+            # An AX action (another agent's AXPress on a menu, say) posts no input
+            # event, so all the trail shows is focus landing in a new window. Say so
+            # rather than drop it: the reviewer adds the step that opened the window.
+            win = ev.get('window')
+            if win and last_window and win != last_window and last_input not in ('click', 'key'):
+                notes.append(f'before step {len(steps)}: focus moved to window {win!r} with no recorded '
+                             'click or key; an AX action did it. Add the step (often a menu step).')
+            last_window = win or last_window
+            last_input = 'focus'
+            continue
+        if kind in ('click', 'key', 'text'):
+            last_input = kind
+            if ev.get('window'):
+                last_window = ev['window']
         if kind == 'activate':
             if steps and ev_app and ev_app != first_app:
                 steps.append({'do': 'open', 'app': ev_app})

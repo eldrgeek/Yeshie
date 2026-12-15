@@ -109,6 +109,12 @@ class Recorder:
 
     def focused(self):
         el = mg.ax_get(self.syswide, 'AXFocusedUIElement')
+        if el is None:
+            # macOS 26 answers the system-wide query with -25204 (cannot complete);
+            # the frontmost app's own element still knows its focus.
+            app = mg.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is not None:
+                el = mg.ax_get(mg.AS.AXUIElementCreateApplication(app.processIdentifier()), 'AXFocusedUIElement')
         return el
 
     def on_click(self, x, y):
@@ -168,10 +174,13 @@ class Recorder:
         el = self.focused()
         if el is not None:
             a = attrs_of(el)
-            sig = (a.get('role'), a.get('title'), a.get('description'), a.get('identifier'))
+            win = window_title(ancestors_of(el))
+            # the window is part of the signature: a new document's text area looks
+            # identical to the last one, so without it a new window left no trace
+            sig = (a.get('role'), a.get('title'), a.get('description'), a.get('identifier'), win)
             if sig != self.last_focus:
                 self.last_focus = sig
-                self.emit({'kind': 'focus', 'app': front, 'node': a})
+                self.emit({'kind': 'focus', 'app': front, 'window': win, 'node': a})
 
 
 def _q():
@@ -209,7 +218,7 @@ def cmd_start(args):
                 rec.on_click(float(x), float(y))
             elif etype == Q.kCGEventKeyDown:
                 code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
-                _, chars = Q.CGEventKeyboardGetUnicodeString(event, 8, None, None)
+                _, chars = Q.CGEventKeyboardGetUnicodeString(event, 32, None, None)  # agents post up to ~20 units per event; 8 truncated them
                 rec.on_key(int(code), chars or '', Q.CGEventGetFlags(event))
             elif etype in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
                 Q.CGEventTapEnable(tap, True)

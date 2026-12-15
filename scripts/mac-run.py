@@ -180,11 +180,21 @@ def ax_focus(node, frame):
     return ax_press(node, frame)
 
 
-def ax_menu(app_spec, path):
-    elem = mg.app_element(app_spec)
+def ax_menu(app_spec, path, wait_s=5.0):
+    # A freshly launched app answers AX before its menu bar is filled in, so a
+    # cold run used to fail with "menu item 'File' not found". Wait for the
+    # top-level item instead of failing on the first read.
+    deadline = time.time() + wait_s
+    while True:
+        elem = mg.app_element(app_spec)
+        bar = mg.ax_get(elem, 'AXMenuBar') if elem is not None else None
+        tops = [gcore._norm(mg.ax_get(k, 'AXTitle')) for k in (mg.ax_get(bar, 'AXChildren') or [])] if bar is not None else []
+        if gcore._norm(path[0]) in tops or time.time() >= deadline:
+            break
+        time.sleep(POLL)
     if elem is None:
         raise RuntimeError(f'{app_spec} is not running')
-    level = mg.ax_get(elem, 'AXMenuBar')
+    level = bar
     for depth, name in enumerate(path):
         kids = mg.ax_get(level, 'AXChildren') or []
         if depth > 0 and len(kids) == 1 and mg.ax_get(kids[0], 'AXRole') == 'AXMenu':
@@ -234,12 +244,17 @@ class Finder:
             if isinstance(m, dict) and m.get('window'):
                 win = m['window']
         roots = mg.roots_for(app, {'window': win} if win else {}) or mg.roots_for(app, {})
-        for root in roots:
+        for wi, root in enumerate(roots):
             wt = str(mg.ax_get(root, 'AXTitle') or '')
             for node, anc in gcore.walk(root, tree.children):
                 a = tree.attrs(node)
                 if not a.get('frame') or gcore.clipped(a['frame'], [tree.attrs(x) for x in anc]):
                     continue
+                # AXWindows lists front to back; name the window so a model (or a
+                # person reading an escalation) can tell one document's control
+                # from the same control in another open document
+                if wt and mg.ax_get(root, 'AXRole') == 'AXWindow':
+                    a = dict(a, window=wt + (' (front)' if wi == 0 else ''))
                 out.append((node, a, wt))
         return out
 
@@ -253,7 +268,7 @@ class Finder:
         top = core.confident(ranked)
         if top is not None:
             _, node, attrs = top
-            return node, attrs['frame'], 1, core.matcher_for(attrs, _window_of(cands, node))
+            return node, attrs['frame'], 1, core.unpin_window(core.matcher_for(attrs, _window_of(cands, node)), matchers)
         if not self.use_model or not ranked:
             self.log['escalate'] = {'step': step, 'candidates': [core.describe(r[2]) for r in ranked[:10]]}
             return None, None, None, None
@@ -266,7 +281,7 @@ class Finder:
             self.log['escalate'] = {'step': step, 'candidates': [core.describe(r[2]) for r in ranked[:10]]}
             return None, None, None, None
         _, node, attrs = ranked[i]
-        return node, attrs['frame'], 2, core.matcher_for(attrs, _window_of(cands, node))
+        return node, attrs['frame'], 2, core.unpin_window(core.matcher_for(attrs, _window_of(cands, node)), matchers)
 
 
 def _window_of(cands, node):
